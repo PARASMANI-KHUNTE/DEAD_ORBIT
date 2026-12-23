@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SoundEngine } from './audio';
 import { LEVELS, type LevelDef, type PlatformDef } from './levels';
 import { createCrateTexture, createDeckTexture, createHazardTexture } from './textures';
@@ -89,6 +90,11 @@ class DeadOrbitGame {
   private rightLegPivot = new THREE.Group();
   private headGroup = new THREE.Group();
   private fusionCoreMesh: THREE.Mesh | null = null;
+  private gltfLoader = new GLTFLoader();
+  private playerMixer: THREE.AnimationMixer | null = null;
+  private playerActions: Map<string, THREE.AnimationAction> = new Map();
+  private activeActionName = '';
+  private gltfPlayerLoaded = false;
   private animTime = 0;
   private landingSquash = 0;
   private starfield: THREE.Points | null = null;
@@ -301,6 +307,41 @@ class DeadOrbitGame {
     coreLight.position.set(0, 0.95, 0.6);
     this.rigRoot.add(coreLight);
 
+    // Load real downloaded GLTF astronaut model for UNIT-04
+    this.gltfLoader.load(
+      './models/unit04.gltf',
+      (gltf) => {
+        const model = gltf.scene;
+        const box = new THREE.Box3().setFromObject(model);
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        const scale = size.y > 0.01 ? 1.85 / size.y : 1;
+        model.scale.setScalar(scale);
+        model.rotation.y = Math.PI; // face forward (-Z)
+
+        // Hide procedural limbs/torso, keep Fusion Core + harness + light
+        this.rigRoot.visible = false;
+        this.playerGroup.add(model);
+        if (this.fusionCoreMesh) {
+          this.fusionCoreMesh.position.set(0, 1.05, 0.42);
+          this.playerGroup.add(this.fusionCoreMesh);
+        }
+        this.gltfPlayerLoaded = true;
+
+        if (gltf.animations && gltf.animations.length > 0) {
+          this.playerMixer = new THREE.AnimationMixer(model);
+          for (const clip of gltf.animations) {
+            this.playerActions.set(clip.name.toLowerCase(), this.playerMixer.clipAction(clip));
+          }
+          this.playPlayerAction('idle');
+        }
+      },
+      undefined,
+      () => {
+        // Fallback to procedural rig silently
+      },
+    );
+
     // Subtle grounded contact shadow beneath UNIT-04
     const shadowGeo = new THREE.CircleGeometry(0.55, 20);
     shadowGeo.rotateX(-Math.PI / 2);
@@ -315,11 +356,45 @@ class DeadOrbitGame {
     this.playerGroup.add(this.contactShadow);
   }
 
+  private playPlayerAction(keyword: string): void {
+    if (!this.playerMixer || this.playerActions.size === 0) return;
+    let chosenKey = '';
+    for (const key of this.playerActions.keys()) {
+      if (key.includes(keyword)) {
+        chosenKey = key;
+        break;
+      }
+    }
+    if (!chosenKey) {
+      chosenKey = this.playerActions.keys().next().value ?? '';
+    }
+    if (!chosenKey || chosenKey === this.activeActionName) return;
+
+    const prev = this.playerActions.get(this.activeActionName);
+    const next = this.playerActions.get(chosenKey);
+    if (next) {
+      next.reset().fadeIn(0.15).play();
+      if (prev) prev.fadeOut(0.15);
+      this.activeActionName = chosenKey;
+    }
+  }
+
   private animatePlayer(dt: number, speed: number): void {
     this.animTime += dt;
     this.landingSquash = Math.max(0, this.landingSquash - dt * 5.0);
 
     const runFactor = THREE.MathUtils.clamp(speed / MOVE_SPEED, 0, 1);
+
+    if (this.gltfPlayerLoaded && this.playerMixer) {
+      this.playerMixer.update(dt);
+      if (!this.grounded) {
+        this.playPlayerAction('jump');
+      } else if (runFactor > 0.12) {
+        this.playPlayerAction('run');
+      } else {
+        this.playPlayerAction('idle');
+      }
+    }
 
     if (!this.grounded) {
       // Airborne jump/fall pose
@@ -594,21 +669,45 @@ class DeadOrbitGame {
     this.goalGroup = new THREE.Group();
     this.goalGroup.position.set(g.x, g.y, g.z);
     if (g.isEscapePod) {
+      const glow = new THREE.PointLight(0x22d3ee, 8, 18);
+      glow.position.y = 2;
+      this.goalGroup.add(glow);
+
+      // Try loading downloaded Spaceship Escape Pod GLTF
+      const fallbackGroup = new THREE.Group();
       const hull = new THREE.Mesh(
         new THREE.CylinderGeometry(1.15, 1.45, 3.6, 12),
         new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.55, roughness: 0.3 }),
       );
       hull.position.y = 1.2;
-      this.goalGroup.add(hull);
+      fallbackGroup.add(hull);
       const cone = new THREE.Mesh(
         new THREE.ConeGeometry(1.15, 1.6, 12),
         new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x22d3ee, emissiveIntensity: 0.7 }),
       );
       cone.position.y = 3.8;
-      this.goalGroup.add(cone);
-      const glow = new THREE.PointLight(0x22d3ee, 8, 18);
-      glow.position.y = 2;
-      this.goalGroup.add(glow);
+      fallbackGroup.add(cone);
+      this.goalGroup.add(fallbackGroup);
+
+      const currentGoal = this.goalGroup;
+      this.gltfLoader.load(
+        './models/escape_pod.gltf',
+        (gltf) => {
+          const ship = gltf.scene;
+          const box = new THREE.Box3().setFromObject(ship);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z);
+          if (maxDim > 0.01) ship.scale.setScalar(5.5 / maxDim);
+          ship.position.y = 0.6;
+          currentGoal.remove(fallbackGroup);
+          currentGoal.add(ship);
+        },
+        undefined,
+        () => {
+          // keep procedural fallback
+        },
+      );
     } else {
       const ring = new THREE.Mesh(
         new THREE.TorusGeometry(1.8, 0.22, 12, 24),
