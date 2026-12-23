@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SoundEngine } from './audio';
 import { LEVELS, type LevelDef, type PlatformDef } from './levels';
+import { createCrateTexture, createDeckTexture, createHazardTexture } from './textures';
 
 type GameState = 'menu' | 'playing' | 'paused' | 'death' | 'victory';
 
@@ -94,6 +95,11 @@ class DeadOrbitGame {
   private goalGroup: THREE.Group | null = null;
   private relayMesh: THREE.Mesh | null = null;
   private relayActivated = false;
+  private flickerLights: { light: THREE.PointLight; baseIntensity: number; phase: number }[] = [];
+  private contactShadow: THREE.Mesh | null = null;
+  private deckTex: THREE.CanvasTexture;
+  private hazardTex: THREE.CanvasTexture;
+  private crateTex: THREE.CanvasTexture;
 
   private state: GameState = 'menu';
   private currentLevelIdx = 0;
@@ -154,6 +160,12 @@ class DeadOrbitGame {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.15;
+
+    this.deckTex = createDeckTexture();
+    this.hazardTex = createHazardTexture();
+    this.crateTex = createCrateTexture();
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 180);
@@ -283,6 +295,19 @@ class DeadOrbitGame {
     const coreLight = new THREE.PointLight(0x22d3ee, 4.5, 10);
     coreLight.position.set(0, 0.95, 0.6);
     this.rigRoot.add(coreLight);
+
+    // Subtle grounded contact shadow beneath UNIT-04
+    const shadowGeo = new THREE.CircleGeometry(0.55, 20);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+    this.contactShadow.position.y = 0.03;
+    this.playerGroup.add(this.contactShadow);
   }
 
   private animatePlayer(dt: number, speed: number): void {
@@ -359,6 +384,7 @@ class DeadOrbitGame {
     this.goalGroup = null;
     this.relayMesh = null;
     this.relayActivated = false;
+    this.flickerLights = [];
     this.standingPlatform = null;
     this.launchAnim = false;
     this.launchProgress = 0;
@@ -390,14 +416,59 @@ class DeadOrbitGame {
       this.starfield.visible = index === 2;
     }
 
+    // Environmental storytelling: structural corridor ribs/arches & flickering overhead lights
+    if (index === 0 || index === 1) {
+      const ribMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.45 });
+      const stripMat = new THREE.MeshBasicMaterial({ color: def.accentColor, transparent: true, opacity: 0.55 });
+      for (let z = 0; z >= -64; z -= 16) {
+        const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.8, 12, 0.9), ribMat);
+        leftPillar.position.set(-7.5, 4.2, z);
+        this.levelGroup.add(leftPillar);
+
+        const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.8, 12, 0.9), ribMat);
+        rightPillar.position.set(7.5, 4.2, z);
+        this.levelGroup.add(rightPillar);
+
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(15.8, 0.8, 1.0), ribMat);
+        beam.position.set(0, 9.8, z);
+        this.levelGroup.add(beam);
+
+        const lightStrip = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.12, 0.25), stripMat);
+        lightStrip.position.set(0, 9.35, z);
+        this.levelGroup.add(lightStrip);
+
+        const pt = new THREE.PointLight(def.accentColor, 3.2, 22);
+        pt.position.set(0, 8.8, z);
+        this.levelGroup.add(pt);
+        this.flickerLights.push({ light: pt, baseIntensity: 3.2, phase: Math.abs(z) * 0.37 });
+      }
+    }
+
+    // Reactor Core Pit glow under Level 2
+    if (index === 1) {
+      const pit = new THREE.Mesh(
+        new THREE.PlaneGeometry(40, 95),
+        new THREE.MeshBasicMaterial({ color: 0x7f1d1d, transparent: true, opacity: 0.45 }),
+      );
+      pit.rotation.x = -Math.PI / 2;
+      pit.position.set(0, -6.5, -34);
+      this.levelGroup.add(pit);
+    }
+
     // Platforms
-    const solidMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.4, roughness: 0.65 });
+    const solidMat = new THREE.MeshStandardMaterial({
+      map: this.deckTex,
+      color: 0xcbd5e1,
+      metalness: 0.48,
+      roughness: 0.58,
+    });
     const movingMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
+      map: this.deckTex,
+      color: 0x94a3b8,
       emissive: 0xf59e0b,
-      emissiveIntensity: 0.25,
-      metalness: 0.5,
-      roughness: 0.4,
+      emissiveIntensity: 0.2,
+      metalness: 0.55,
+      roughness: 0.42,
     });
 
     for (const p of def.platforms) {
@@ -405,10 +476,12 @@ class DeadOrbitGame {
       let mat = solidMat;
       if (p.kind === 'collapsing') {
         mat = new THREE.MeshStandardMaterial({
-          color: 0x475569,
-          emissive: 0xef4444,
-          emissiveIntensity: 0.22,
-          roughness: 0.55,
+          map: this.hazardTex,
+          color: 0xffffff,
+          emissive: 0x991b1b,
+          emissiveIntensity: 0.25,
+          roughness: 0.5,
+          metalness: 0.35,
         });
       } else if (p.kind === 'moving') {
         mat = movingMat;
@@ -447,7 +520,12 @@ class DeadOrbitGame {
     }
 
     // Crates
-    const crateMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8, metalness: 0.2 });
+    const crateMat = new THREE.MeshStandardMaterial({
+      map: this.crateTex,
+      color: 0xdbeafe,
+      roughness: 0.68,
+      metalness: 0.28,
+    });
     for (const c of def.crates) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.h, c.d), crateMat);
       m.position.set(c.x, c.y, c.z);
@@ -1014,6 +1092,17 @@ class DeadOrbitGame {
     this.camera.position.lerp(desiredCam, Math.min(1, dt * 6));
     this.camLookTarget.lerp(this.playerPos.clone().add(new THREE.Vector3(0, 1.0, -3.2)), Math.min(1, dt * 7));
     this.camera.lookAt(this.camLookTarget);
+
+    // Subtle flickering emergency lights
+    for (const f of this.flickerLights) {
+      const flicker = Math.sin(now * 0.004 + f.phase) * Math.sin(now * 0.017 + f.phase * 2.1);
+      f.light.intensity = f.baseIntensity + (flicker > 0.72 ? -1.4 : flicker * 0.35);
+    }
+
+    // Contact shadow visibility when airborne
+    if (this.contactShadow) {
+      this.contactShadow.visible = this.grounded;
+    }
 
     this.renderer.render(this.scene, this.camera);
     requestAnimationFrame(this.loop);
