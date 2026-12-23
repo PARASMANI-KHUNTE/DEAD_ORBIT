@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
     />
-    <title>DEAD ORBIT — Aegis-9</title>
+    <title>DEAD ORBIT — Aegis-9 Rescue</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -15,10 +15,10 @@
     <!-- Main Menu Overlay -->
     <div id="menu-overlay" class="overlay">
       <div class="menu-card">
-        <div class="eyebrow">AEGIS-9 // ORBITAL DECAY DETECTED</div>
+        <div class="eyebrow">AEGIS-9 // DISTRESS BEACON DETECTED</div>
         <h1 class="title">DEAD <span>ORBIT</span></h1>
         <p class="subtitle">
-          Carry the last intact Fusion Core across 3 collapsing sectors to launch the Escape Pod.
+          Pilot your rescue ship through an asteroid field, fight off alien interceptors, crash-land on Aegis-9, defuse alien bombs, rescue your squad, and launch the Escape Pod.
         </p>
         <div class="menu-meta">
           <div class="meta-box">
@@ -27,11 +27,11 @@
           </div>
           <div class="meta-box">
             <span class="meta-label">CONTROLS</span>
-            <span class="meta-value">WASD / SPACE / ESC</span>
+            <span class="meta-value">WASD / LMB SHOOT / V FPS / Q &amp; R ABILITIES</span>
           </div>
         </div>
         <div class="menu-actions">
-          <button id="btn-play" class="btn btn-primary">LAUNCH</button>
+          <button id="btn-play" class="btn btn-primary">LAUNCH RESCUE</button>
           <button id="btn-sound-menu" class="btn btn-secondary">AUDIO: ON</button>
         </div>
       </div>
@@ -43,7 +43,7 @@
         <div class="hud-group">
           <div class="hud-pill">
             <span class="hud-label">SECTOR</span>
-            <span id="hud-level" class="hud-val">01 / CARGO DECK</span>
+            <span id="hud-level" class="hud-val">00 / ORBITAL APPROACH</span>
           </div>
           <div class="hud-pill">
             <span class="hud-label">ELAPSED</span>
@@ -51,15 +51,57 @@
           </div>
           <div class="hud-pill">
             <span class="hud-label">TASK</span>
-            <span id="hud-task" class="hud-val">REACH SECTOR 1 AIRLOCK</span>
+            <span id="hud-task" class="hud-val">DESTROY ALIEN INTERCEPTORS</span>
+          </div>
+          <div class="hud-pill">
+            <span class="hud-label">SQUAD</span>
+            <span id="hud-squad" class="hud-val">0 / 2 RESCUED</span>
           </div>
         </div>
         <div class="hud-group">
+          <div class="hud-pill">
+            <span class="hud-label">HULL / SUIT</span>
+            <span id="hud-hp" class="hud-val">100%</span>
+          </div>
           <div id="hud-countdown-wrap" class="hud-pill danger hidden">
             <span class="hud-label">BURN-UP</span>
             <span id="hud-countdown" class="hud-val">01:30.0</span>
           </div>
           <button id="btn-pause" class="hud-icon-btn" aria-label="Pause">II</button>
+        </div>
+      </div>
+
+      <!-- RGB Tactical Crosshair (visible in FPS & Ship Combat) -->
+      <div id="crosshair" class="crosshair hidden">
+        <div class="ch-ring"></div>
+        <div class="ch-dot"></div>
+      </div>
+
+      <!-- Interactive Prompt (Bomb Defusal / Rescue) -->
+      <div id="interact-prompt" class="interact-prompt hidden">
+        <div id="interact-label" class="interact-label">HOLD [E] TO DEFUSE ALIEN BOMB</div>
+        <div class="interact-bar-bg">
+          <div id="interact-bar-fill" class="interact-bar-fill"></div>
+        </div>
+      </div>
+
+      <!-- Ability & Mode Bar -->
+      <div id="ability-bar" class="ability-bar">
+        <div class="ability-chip" id="chip-view">
+          <span class="ab-key">V</span>
+          <span class="ab-name" id="ab-view-label">3RD PERSON</span>
+        </div>
+        <div class="ability-chip" id="chip-emp">
+          <span class="ab-key">Q</span>
+          <span class="ab-name" id="ab-emp-label">EMP PULSE</span>
+        </div>
+        <div class="ability-chip" id="chip-dash">
+          <span class="ab-key">R</span>
+          <span class="ab-name" id="ab-dash-label">DASH</span>
+        </div>
+        <div class="ability-chip">
+          <span class="ab-key">LMB</span>
+          <span class="ab-name">PLASMA</span>
         </div>
       </div>
 
@@ -102,10 +144,10 @@
     <!-- Victory Overlay -->
     <div id="victory-overlay" class="overlay hidden">
       <div class="menu-card">
-        <div class="eyebrow">ESCAPE POD LAUNCHED // AEGIS-9 LOST</div>
-        <h2 class="title">CORE <span>SECURED</span></h2>
+        <div class="eyebrow">ESCAPE POD LAUNCHED // SQUAD EVACUATED</div>
+        <h2 class="title">MISSION <span>COMPLETE</span></h2>
         <p class="subtitle">
-          MIRA: &ldquo;Core locked. Launch sequence active. Good work, 04.&rdquo;
+          MIRA: &ldquo;All crew aboard. Fusion Core locked. Escape Pod clear of Aegis-9.&rdquo;
         </p>
         <div class="menu-meta">
           <div class="meta-box">

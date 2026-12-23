@@ -54,6 +54,29 @@ export interface SwitchDef {
   z: number;
 }
 
+export interface BombDef {
+  x: number;
+  y: number;
+  z: number;
+  label: string;
+}
+
+export interface TeammateDef {
+  x: number;
+  y: number;
+  z: number;
+  name: string;
+  model: string;
+}
+
+export interface HostileDef {
+  x: number;
+  y: number;
+  z: number;
+  kind: 'ground' | 'flying';
+  hp: number;
+}
+
 export interface GoalDef {
   x: number;
   y: number;
@@ -80,6 +103,9 @@ export interface LevelDef {
   logs: LogTriggerDef[];
   steam: SteamHazardDef[];
   relaySwitch?: SwitchDef;
+  bombs: BombDef[];
+  teammates: TeammateDef[];
+  hostiles: HostileDef[];
   goal: GoalDef;
 }
 
@@ -125,17 +151,24 @@ export const LEVELS: LevelDef[] = [
         y: 1.5,
         z: 0,
         radius: 3.5,
-        message: 'MIRA: "UNIT-04 online. Hull breach in Sectors 1 to 3. You are holding the only intact Fusion Core."',
+        message: 'MIRA: "Crash-landing complete! Alien raiders boarded Aegis-9. Defuse their cargo bomb and rescue Barbara!"',
       },
       {
         x: 0,
         y: 1.5,
         z: -9,
         radius: 3.5,
-        message: 'MIRA: "Thrusters dead. Gravity stabilizers at 40%. Do not drop the core."',
+        message: 'MIRA: "Press [V] for RGB FPS view, [LMB] to fire Plasma, [Q] EMP, [R] Dash."',
       },
     ],
     steam: [],
+    bombs: [{ x: 0, y: 2.6, z: -48, label: 'CARGO PLASMA BOMB' }],
+    teammates: [{ x: -1.8, y: 2.5, z: -64, name: 'BARBARA', model: './models/teammate_1.gltf' }],
+    hostiles: [
+      { x: 0, y: 1.6, z: -26, kind: 'ground', hp: 2 },
+      { x: 0, y: 3.1, z: -48, kind: 'flying', hp: 2 },
+      { x: 1.6, y: 2.6, z: -64, kind: 'ground', hp: 3 },
+    ],
     goal: { x: 0, y: 3.2, z: -68 },
   },
 
@@ -182,7 +215,7 @@ export const LEVELS: LevelDef[] = [
         y: 1.5,
         z: 0,
         radius: 3.5,
-        message: 'MIRA: "Warning: Thermal vents rupturing. Floor plates failing under load."',
+        message: 'MIRA: "Thermal vents rupturing! Defuse the reactor bomb, flip the Power Relay, and rescue Fernando."',
       },
     ],
     steam: [
@@ -190,6 +223,12 @@ export const LEVELS: LevelDef[] = [
       { x: 0, y: 2.8, z: -53.5, w: 4.2, h: 2.6, d: 1.6, cycle: 2.8, onDuration: 1.1, phase: 1.1 },
     ],
     relaySwitch: { x: 2.8, y: 1.2, z: -31 },
+    bombs: [{ x: 0, y: 1.6, z: -53.5, label: 'REACTOR CORE BOMB' }],
+    teammates: [{ x: -1.8, y: 1.5, z: -63.5, name: 'FERNANDO', model: './models/teammate_2.gltf' }],
+    hostiles: [
+      { x: 0, y: 1.1, z: -31, kind: 'ground', hp: 3 },
+      { x: 1.4, y: 1.6, z: -63.5, kind: 'ground', hp: 3 },
+    ],
     goal: { x: 0, y: 2.2, z: -66 },
   },
 
@@ -236,17 +275,24 @@ export const LEVELS: LevelDef[] = [
         y: 1.5,
         z: 0,
         radius: 3.5,
-        message: 'MIRA: "90 seconds until atmospheric burn-up. Move."',
+        message: 'MIRA: "90 seconds until atmospheric burn-up! Escort your squad to the Escape Pod!"',
       },
       {
         x: 0,
         y: 2.5,
         z: -50,
         radius: 4.5,
-        message: 'MIRA: "Escape Pod bay open. Slot the core—I will hold the blast doors."',
+        message: 'MIRA: "Escape Pod bay ahead! Clear the alien ambush and get everyone aboard!"',
       },
     ],
     steam: [],
+    bombs: [{ x: 0, y: 2.6, z: -31, label: 'AIRLOCK LOCKDOWN BOMB' }],
+    teammates: [],
+    hostiles: [
+      { x: 0, y: 1.6, z: -31, kind: 'ground', hp: 3 },
+      { x: -2.2, y: 2.6, z: -68, kind: 'ground', hp: 3 },
+      { x: 2.2, y: 2.6, z: -68, kind: 'ground', hp: 3 },
+    ],
     goal: { x: 0, y: 3.5, z: -71.5, isEscapePod: true },
   },
 ];

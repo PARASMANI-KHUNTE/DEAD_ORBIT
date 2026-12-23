@@ -310,6 +310,7 @@ body.playing-cursor #game-canvas {
     opacity: 0;
     transform: translate(-50%, 10px);
   }
+
   to {
     opacity: 1;
     transform: translate(-50%, 0);
@@ -320,6 +321,7 @@ body.playing-cursor #game-canvas {
   from {
     opacity: 0.4;
   }
+
   to {
     opacity: 1;
   }
@@ -350,12 +352,15 @@ body.playing-cursor #game-canvas {
   0% {
     opacity: 0;
   }
+
   20% {
     opacity: 1;
   }
+
   80% {
     opacity: 1;
   }
+
   100% {
     opacity: 0;
   }
@@ -422,10 +427,138 @@ body.playing-cursor #game-canvas {
   background: rgba(34, 211, 238, 0.55);
 }
 
+/* RGB Crosshair for FPS & Ship Combat */
+.crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  pointer-events: none;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ch-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid #22d3ee;
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.85), 0 0 22px rgba(236, 72, 153, 0.5);
+  animation: rgbPulse 2.4s linear infinite;
+}
+
+.ch-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 8px #22d3ee;
+}
+
+@keyframes rgbPulse {
+  0% {
+    border-color: #22d3ee;
+    box-shadow: 0 0 10px #22d3ee;
+  }
+  33% {
+    border-color: #a855f7;
+    box-shadow: 0 0 12px #a855f7;
+  }
+  66% {
+    border-color: #f43f5e;
+    box-shadow: 0 0 12px #f43f5e;
+  }
+  100% {
+    border-color: #22d3ee;
+    box-shadow: 0 0 10px #22d3ee;
+  }
+}
+
+/* Interact / Bomb Defusal Prompt */
+.interact-prompt {
+  position: fixed;
+  left: 50%;
+  bottom: 135px;
+  transform: translateX(-50%);
+  width: min(360px, calc(100% - 32px));
+  padding: 10px 16px;
+  background: rgba(7, 11, 18, 0.9);
+  border: 1px solid var(--amber);
+  text-align: center;
+  z-index: 15;
+}
+
+.interact-label {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--amber);
+  margin-bottom: 7px;
+}
+
+.interact-bar-bg {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.interact-bar-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #22d3ee, #a855f7, #f43f5e);
+  transition: width 0.06s linear;
+}
+
+/* Ability Bar */
+.ability-bar {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  display: flex;
+  gap: 8px;
+  z-index: 12;
+}
+
+.ability-chip {
+  padding: 7px 11px;
+  background: rgba(7, 11, 18, 0.84);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.ability-chip.cooldown {
+  opacity: 0.5;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+.ab-key {
+  padding: 2px 6px;
+  background: rgba(34, 211, 238, 0.18);
+  border: 1px solid rgba(34, 211, 238, 0.5);
+  color: var(--cyan);
+  font-weight: 700;
+}
+
+.ab-name {
+  color: var(--text);
+  letter-spacing: 0.08em;
+}
+
 @media (max-width: 640px) {
   .menu-meta {
     grid-template-columns: 1fr;
   }
+
   .radio-banner {
     bottom: 170px;
     font-size: 11px;

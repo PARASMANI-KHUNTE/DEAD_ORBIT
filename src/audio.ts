@@ -102,6 +102,27 @@ export class SoundEngine {
     setTimeout(() => this.tone(880, 0.55, 'sine', 0.12), 360);
   }
 
+  public playShoot(): void {
+    this.tone(720, 0.09, 'sawtooth', 0.06, 220);
+  }
+
+  public playExplosion(): void {
+    this.tone(140, 0.28, 'sawtooth', 0.1, 35);
+  }
+
+  public playEMP(): void {
+    this.tone(920, 0.3, 'sine', 0.09, 140);
+  }
+
+  public playDash(): void {
+    this.tone(320, 0.14, 'triangle', 0.08, 680);
+  }
+
+  public playDefuse(): void {
+    this.tone(600, 0.1, 'sine', 0.08);
+    setTimeout(() => this.tone(900, 0.18, 'sine', 0.09), 90);
+  }
+
   public setAlarmPitch(active: boolean): void {
     if (!this.humOsc || !this.ctx) return;
     this.humOsc.frequency.setTargetAtTime(active ? 72 : 54, this.ctx.currentTime, 0.4);
