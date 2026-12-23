@@ -67,6 +67,16 @@ interface RuntimeTeammate {
   y: number;
   z: number;
   rescued: boolean;
+  mixer?: THREE.AnimationMixer;
+  actions?: Map<string, THREE.AnimationAction>;
+  activeAnim?: string;
+}
+
+interface SquadFollower {
+  group: THREE.Group;
+  mixer?: THREE.AnimationMixer;
+  actions?: Map<string, THREE.AnimationAction>;
+  activeAnim?: string;
 }
 
 interface RuntimeHostile {
@@ -191,7 +201,7 @@ class DeadOrbitGame {
   private pickups: RuntimePickup[] = [];
   private projectiles: Projectile[] = [];
   private rescuedCount = 0;
-  private followerGroups: THREE.Group[] = [];
+  private followerGroups: SquadFollower[] = [];
 
   // Space prologue state
   private shipGroup = new THREE.Group();
@@ -452,6 +462,30 @@ class DeadOrbitGame {
     this.contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
     this.contactShadow.position.y = 0.03;
     this.playerGroup.add(this.contactShadow);
+  }
+
+  private playClip(
+    actor: { mixer?: THREE.AnimationMixer; actions?: Map<string, THREE.AnimationAction>; activeAnim?: string },
+    keyword: string,
+  ): void {
+    if (!actor.mixer || !actor.actions || actor.actions.size === 0) return;
+    let chosen = '';
+    for (const key of actor.actions.keys()) {
+      if (key.includes(keyword)) {
+        chosen = key;
+        break;
+      }
+    }
+    if (!chosen) chosen = actor.actions.keys().next().value ?? '';
+    if (!chosen || chosen === actor.activeAnim) return;
+
+    const prev = actor.activeAnim ? actor.actions.get(actor.activeAnim) : undefined;
+    const next = actor.actions.get(chosen);
+    if (next) {
+      next.reset().fadeIn(0.15).play();
+      if (prev) prev.fadeOut(0.15);
+      actor.activeAnim = chosen;
+    }
   }
 
   private playPlayerAction(keyword: string): void {
@@ -1003,6 +1037,9 @@ class DeadOrbitGame {
       group.add(marker);
       this.levelGroup.add(group);
 
+      const entry: RuntimeTeammate = { name: tm.name, group, x: tm.x, y: tm.y, z: tm.z, rescued: false };
+      this.teammates.push(entry);
+
       this.gltfLoader.load(
         tm.model,
         (gltf) => {
@@ -1012,11 +1049,20 @@ class DeadOrbitGame {
           box.getSize(size);
           if (size.y > 0.01) model.scale.setScalar(1.75 / size.y);
           group.add(model);
+          if (gltf.animations && gltf.animations.length > 0) {
+            const mixer = new THREE.AnimationMixer(model);
+            const actions = new Map<string, THREE.AnimationAction>();
+            for (const clip of gltf.animations) {
+              actions.set(clip.name.toLowerCase(), mixer.clipAction(clip));
+            }
+            entry.mixer = mixer;
+            entry.actions = actions;
+            this.playClip(entry, 'idle');
+          }
         },
         undefined,
         () => {},
       );
-      this.teammates.push({ name: tm.name, group, x: tm.x, y: tm.y, z: tm.z, rescued: false });
     }
 
     // Rescued squad followers already with us
@@ -1025,7 +1071,8 @@ class DeadOrbitGame {
       const fg = new THREE.Group();
       fg.position.set(def.spawn.x + (i === 0 ? -1.4 : 1.4), def.spawn.y, def.spawn.z + 1.5);
       this.levelGroup.add(fg);
-      this.followerGroups.push(fg);
+      const follower: SquadFollower = { group: fg };
+      this.followerGroups.push(follower);
       this.gltfLoader.load(
         squadModels[i % squadModels.length],
         (gltf) => {
@@ -1034,8 +1081,17 @@ class DeadOrbitGame {
           const s = new THREE.Vector3();
           box.getSize(s);
           if (s.y > 0.01) m.scale.setScalar(1.75 / s.y);
-          m.rotation.y = Math.PI;
           fg.add(m);
+          if (gltf.animations && gltf.animations.length > 0) {
+            const mixer = new THREE.AnimationMixer(m);
+            const actions = new Map<string, THREE.AnimationAction>();
+            for (const clip of gltf.animations) {
+              actions.set(clip.name.toLowerCase(), mixer.clipAction(clip));
+            }
+            follower.mixer = mixer;
+            follower.actions = actions;
+            this.playClip(follower, 'idle');
+          }
         },
         undefined,
         () => {},
@@ -1271,19 +1327,21 @@ class DeadOrbitGame {
     this.fireCooldown = 0.2;
     this.sound.playShoot();
 
-    const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
+    const camDir = new THREE.Vector3();
+    this.camera.getWorldDirection(camDir);
     const origin = this.fpsMode
-      ? this.camera.position.clone().addScaledVector(dir, 0.7)
-      : this.playerPos.clone().add(new THREE.Vector3(0, 1.25, 0)).addScaledVector(dir, 0.6);
+      ? this.camera.position.clone().addScaledVector(camDir, 0.7)
+      : this.playerPos.clone().add(new THREE.Vector3(0, 1.25, 0));
+    const aimPoint = this.camera.position.clone().addScaledVector(camDir, 45);
+    const dir = aimPoint.sub(origin).normalize();
 
     const bolt = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14, 8, 8),
+      new THREE.SphereGeometry(0.18, 8, 8),
       new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
     );
-    bolt.position.copy(origin);
+    bolt.position.copy(origin).addScaledVector(dir, 0.5);
     this.scene.add(bolt);
-    this.projectiles.push({ mesh: bolt, vel: dir.multiplyScalar(44), fromPlayer: true, life: 1.4 });
+    this.projectiles.push({ mesh: bolt, vel: dir.multiplyScalar(48), fromPlayer: true, life: 1.5 });
   }
 
   private triggerEMP(): void {
@@ -1796,12 +1854,24 @@ class DeadOrbitGame {
     this.playerGroup.position.copy(this.playerPos);
     this.animatePlayer(dt, Math.hypot(this.playerVel.x, this.playerVel.z));
 
-    // Squad followers smoothly trail UNIT-04
+    // Animate stranded teammates (idle) & rescued squad followers (run/idle)
+    for (const tm of this.teammates) {
+      if (!tm.rescued && tm.mixer) tm.mixer.update(dt);
+    }
     for (let i = 0; i < this.followerGroups.length; i++) {
-      const fg = this.followerGroups[i];
-      const target = this.playerPos.clone().add(new THREE.Vector3(i === 0 ? -1.4 : 1.4, 0, 1.8));
-      fg.position.lerp(target, Math.min(1, dt * 3.5));
-      fg.lookAt(this.playerPos.x, fg.position.y, this.playerPos.z);
+      const f = this.followerGroups[i];
+      const offset = new THREE.Vector3(i === 0 ? -1.4 : 1.4, 0, 1.8);
+      const target = this.playerPos.clone().add(offset);
+      const dist = f.group.position.distanceTo(target);
+      if (dist > 0.25) {
+        f.group.position.lerp(target, Math.min(1, dt * 4.0));
+        f.group.lookAt(target.x, f.group.position.y, target.z);
+        this.playClip(f, 'run');
+      } else {
+        f.group.lookAt(this.playerPos.x, f.group.position.y, this.playerPos.z);
+        this.playClip(f, 'idle');
+      }
+      if (f.mixer) f.mixer.update(dt);
     }
 
     // Checkpoints
@@ -1895,7 +1965,12 @@ class DeadOrbitGame {
           if (this.keys.has('KeyE')) {
             tm.rescued = true;
             this.rescuedCount += 1;
-            this.followerGroups.push(tm.group);
+            this.followerGroups.push({
+              group: tm.group,
+              mixer: tm.mixer,
+              actions: tm.actions,
+              activeAnim: tm.activeAnim,
+            });
             this.hudSquad.textContent = `${this.rescuedCount} / 2 RESCUED`;
             this.sound.playCheckpoint();
             this.updateTaskUI();
@@ -1951,7 +2026,7 @@ class DeadOrbitGame {
 
       if (p.fromPlayer) {
         for (const h of this.hostiles) {
-          if (h.alive && p.mesh.position.distanceTo(h.group.position.clone().add(new THREE.Vector3(0, 0.7, 0))) < 1.35) {
+          if (h.alive && p.mesh.position.distanceTo(h.group.position.clone().add(new THREE.Vector3(0, 0.7, 0))) < 1.8) {
             h.hp -= 1;
             remove = true;
             if (h.hp <= 0) {
