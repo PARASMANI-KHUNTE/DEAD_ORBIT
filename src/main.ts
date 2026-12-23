@@ -101,6 +101,7 @@ class DeadOrbitGame {
   private goalGroup: THREE.Group | null = null;
   private relayMesh: THREE.Mesh | null = null;
   private relayActivated = false;
+  private drones: { group: THREE.Group; baseX: number; baseY: number; baseZ: number; amp: number; speed: number; phase: number }[] = [];
   private flickerLights: { light: THREE.PointLight; baseIntensity: number; phase: number }[] = [];
   private contactShadow: THREE.Mesh | null = null;
   private deckTex: THREE.CanvasTexture;
@@ -464,6 +465,7 @@ class DeadOrbitGame {
     this.goalGroup = null;
     this.relayMesh = null;
     this.relayActivated = false;
+    this.drones = [];
     this.flickerLights = [];
     this.standingPlatform = null;
     this.launchAnim = false;
@@ -533,6 +535,67 @@ class DeadOrbitGame {
       pit.rotation.x = -Math.PI / 2;
       pit.position.set(0, -6.5, -34);
       this.levelGroup.add(pit);
+    }
+
+    // Place downloaded 3D props & patrolling drones per sector
+    const placeGLTF = (url: string, x: number, y: number, z: number, targetSize: number, rotY = 0) => {
+      this.gltfLoader.load(
+        url,
+        (gltf) => {
+          const obj = gltf.scene;
+          const box = new THREE.Box3().setFromObject(obj);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z);
+          if (maxDim > 0.01) obj.scale.setScalar(targetSize / maxDim);
+          obj.position.set(x, y, z);
+          obj.rotation.y = rotY;
+          this.levelGroup.add(obj);
+        },
+        undefined,
+        () => {
+          // ignore load errors
+        },
+      );
+    };
+
+    const spawnDrone = (x: number, y: number, z: number, amp: number, speed: number, phase: number) => {
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+      this.levelGroup.add(group);
+      this.drones.push({ group, baseX: x, baseY: y, baseZ: z, amp, speed, phase });
+      this.gltfLoader.load(
+        './models/enemy_flying.gltf',
+        (gltf) => {
+          const obj = gltf.scene;
+          const box = new THREE.Box3().setFromObject(obj);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z);
+          if (maxDim > 0.01) obj.scale.setScalar(1.9 / maxDim);
+          group.add(obj);
+        },
+        undefined,
+        () => {
+          // ignore load errors
+        },
+      );
+    };
+
+    if (index === 0) {
+      // Cargo Deck: Cargo Depot landmark + parked maintenance Rover
+      placeGLTF('./models/cargo_depot.glb', -11.5, 0.5, -24, 14, Math.PI * 0.5);
+      placeGLTF('./models/cargo_depot.glb', 11.5, 1.5, -48, 12, -Math.PI * 0.5);
+      placeGLTF('./models/rover.gltf', -2.2, 2.55, -65.5, 3.0, Math.PI * 0.35);
+    } else if (index === 1) {
+      // Reactor Bridge: decommissioned Mech + patrolling flying drone
+      placeGLTF('./models/mech.gltf', -2.8, 0.55, -31.5, 3.4, Math.PI * 0.3);
+      spawnDrone(0, 2.6, -15, 3.2, 1.6, 0);
+      spawnDrone(0, 3.1, -46, 3.4, 1.9, Math.PI);
+    } else {
+      // Airlock Spine: patrolling flying drones guarding the sprint path
+      spawnDrone(0, 3.2, -20.5, 3.5, 2.1, 0.5);
+      spawnDrone(0, 3.8, -54.5, 3.8, 2.2, 2.1);
     }
 
     // Platforms
@@ -1202,6 +1265,17 @@ class DeadOrbitGame {
           this.triggerDeath();
           return;
         }
+      }
+    }
+
+    // Patrolling flying drones
+    for (const d of this.drones) {
+      d.group.position.x = d.baseX + Math.sin(this.levelClock * d.speed + d.phase) * d.amp;
+      d.group.position.y = d.baseY + Math.cos(this.levelClock * 2.5 + d.phase) * 0.25;
+      d.group.rotation.y += dt * 1.2;
+      if (this.playerPos.distanceTo(d.group.position) < 1.35) {
+        this.triggerDeath();
+        return;
       }
     }
 
