@@ -680,6 +680,7 @@ class DeadOrbitGame {
     this.victoryOverlay.classList.toggle('hidden', next !== 'victory');
     this.deathOverlay.classList.toggle('hidden', next !== 'death');
     this.hud.classList.toggle('hidden', next === 'menu' || next === 'victory');
+    document.body.classList.toggle('playing-cursor', next === 'playing');
     if (next !== 'playing' && document.pointerLockElement === this.renderer.domElement) {
       document.exitPointerLock();
     }

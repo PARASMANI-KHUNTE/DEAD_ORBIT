@@ -36,6 +36,11 @@ body {
   height: 100%;
 }
 
+body.playing-cursor,
+body.playing-cursor #game-canvas {
+  cursor: none;
+}
+
 .hidden {
   display: none !important;
 }
