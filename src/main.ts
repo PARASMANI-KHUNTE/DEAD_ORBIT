@@ -81,6 +81,15 @@ class DeadOrbitGame {
 
   private levelGroup = new THREE.Group();
   private playerGroup = new THREE.Group();
+  private rigRoot = new THREE.Group();
+  private leftArmPivot = new THREE.Group();
+  private rightArmPivot = new THREE.Group();
+  private leftLegPivot = new THREE.Group();
+  private rightLegPivot = new THREE.Group();
+  private headGroup = new THREE.Group();
+  private fusionCoreMesh: THREE.Mesh | null = null;
+  private animTime = 0;
+  private landingSquash = 0;
   private starfield: THREE.Points | null = null;
   private goalGroup: THREE.Group | null = null;
   private relayMesh: THREE.Mesh | null = null;
@@ -164,37 +173,164 @@ class DeadOrbitGame {
   }
 
   private buildPlayer(): void {
-    // UNIT-04 body
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, metalness: 0.45, roughness: 0.35 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.4 });
+    // Articulated 3D UNIT-04 repair bot carrying the Fusion Core
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.45, roughness: 0.32 });
+    const armorMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.38 });
+    const jointMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.4 });
+    const amberMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.6,
+      roughness: 0.3,
+    });
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0x22d3ee,
       emissive: 0x22d3ee,
       emissiveIntensity: 2.2,
-      roughness: 0.2,
+      roughness: 0.15,
     });
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.82, 0.62), bodyMat);
-    torso.position.y = 0.65;
-    this.playerGroup.add(torso);
+    this.rigRoot = new THREE.Group();
+    this.playerGroup.add(this.rigRoot);
 
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.2, 0.12), coreMat);
-    visor.position.set(0, 0.84, -0.3);
-    this.playerGroup.add(visor);
+    // Torso
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.72, 0.46), bodyMat);
+    torso.position.y = 0.88;
+    this.rigRoot.add(torso);
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.28, 12), darkMat);
-    base.position.y = 0.14;
-    this.playerGroup.add(base);
+    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.34, 0.5), armorMat);
+    chestPlate.position.set(0, 0.96, -0.02);
+    this.rigRoot.add(chestPlate);
 
-    // The intact Fusion Core carried on UNIT-04's back
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 1), coreMat);
-    core.position.set(0, 0.72, 0.42);
+    const chestLight = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 0.06), amberMat);
+    chestLight.position.set(0, 0.98, -0.28);
+    this.rigRoot.add(chestLight);
+
+    // Head
+    this.headGroup = new THREE.Group();
+    this.headGroup.position.set(0, 1.38, 0);
+    const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 0.4), bodyMat);
+    this.headGroup.add(headMesh);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.14, 0.08), coreMat);
+    visor.position.set(0, 0.02, -0.19);
+    this.headGroup.add(visor);
+    const antennaStem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.24, 6), jointMat);
+    antennaStem.position.set(0.16, 0.28, 0.04);
+    this.headGroup.add(antennaStem);
+    const antennaTip = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), amberMat);
+    antennaTip.position.set(0.16, 0.41, 0.04);
+    this.headGroup.add(antennaTip);
+    this.rigRoot.add(this.headGroup);
+
+    // Articulated Arms
+    const armGeo = new THREE.BoxGeometry(0.18, 0.52, 0.18);
+    const handGeo = new THREE.SphereGeometry(0.11, 8, 8);
+
+    this.leftArmPivot = new THREE.Group();
+    this.leftArmPivot.position.set(-0.46, 1.14, 0);
+    const leftShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), jointMat);
+    const leftArm = new THREE.Mesh(armGeo, bodyMat);
+    leftArm.position.y = -0.26;
+    const leftHand = new THREE.Mesh(handGeo, armorMat);
+    leftHand.position.y = -0.54;
+    this.leftArmPivot.add(leftShoulder, leftArm, leftHand);
+    this.rigRoot.add(this.leftArmPivot);
+
+    this.rightArmPivot = new THREE.Group();
+    this.rightArmPivot.position.set(0.46, 1.14, 0);
+    const rightShoulder = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), jointMat);
+    const rightArm = new THREE.Mesh(armGeo, bodyMat);
+    rightArm.position.y = -0.26;
+    const rightHand = new THREE.Mesh(handGeo, armorMat);
+    rightHand.position.y = -0.54;
+    this.rightArmPivot.add(rightShoulder, rightArm, rightHand);
+    this.rigRoot.add(this.rightArmPivot);
+
+    // Articulated Legs
+    const legGeo = new THREE.BoxGeometry(0.22, 0.48, 0.22);
+    const bootGeo = new THREE.BoxGeometry(0.26, 0.14, 0.34);
+
+    this.leftLegPivot = new THREE.Group();
+    this.leftLegPivot.position.set(-0.19, 0.52, 0);
+    const leftLeg = new THREE.Mesh(legGeo, armorMat);
+    leftLeg.position.y = -0.22;
+    const leftBoot = new THREE.Mesh(bootGeo, jointMat);
+    leftBoot.position.set(0, -0.46, -0.05);
+    this.leftLegPivot.add(leftLeg, leftBoot);
+    this.rigRoot.add(this.leftLegPivot);
+
+    this.rightLegPivot = new THREE.Group();
+    this.rightLegPivot.position.set(0.19, 0.52, 0);
+    const rightLeg = new THREE.Mesh(legGeo, armorMat);
+    rightLeg.position.y = -0.22;
+    const rightBoot = new THREE.Mesh(bootGeo, jointMat);
+    rightBoot.position.set(0, -0.46, -0.05);
+    this.rightLegPivot.add(rightLeg, rightBoot);
+    this.rigRoot.add(this.rightLegPivot);
+
+    // Fusion Core harness + glowing spinning core on back
+    const harness = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.14, 10), jointMat);
+    harness.rotation.x = Math.PI / 2;
+    harness.position.set(0, 0.9, 0.28);
+    this.rigRoot.add(harness);
+
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 1), coreMat);
+    core.position.set(0, 0.9, 0.48);
     core.name = 'fusionCore';
-    this.playerGroup.add(core);
+    this.fusionCoreMesh = core;
+    this.rigRoot.add(core);
 
-    const coreLight = new THREE.PointLight(0x22d3ee, 4, 9);
-    coreLight.position.set(0, 0.85, 0.5);
-    this.playerGroup.add(coreLight);
+    const coreLight = new THREE.PointLight(0x22d3ee, 4.5, 10);
+    coreLight.position.set(0, 0.95, 0.6);
+    this.rigRoot.add(coreLight);
+  }
+
+  private animatePlayer(dt: number, speed: number): void {
+    this.animTime += dt;
+    this.landingSquash = Math.max(0, this.landingSquash - dt * 5.0);
+
+    const runFactor = THREE.MathUtils.clamp(speed / MOVE_SPEED, 0, 1);
+
+    if (!this.grounded) {
+      // Airborne jump/fall pose
+      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, -1.1, dt * 10);
+      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, -1.1, dt * 10);
+      this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0.45, dt * 10);
+      this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, -0.35, dt * 10);
+      this.rigRoot.position.y = THREE.MathUtils.lerp(this.rigRoot.position.y, 0.04, dt * 8);
+    } else if (runFactor > 0.08) {
+      // Run stride cycle
+      const stride = Math.sin(this.animTime * 13.5);
+      const bob = Math.abs(Math.cos(this.animTime * 13.5)) * 0.09 * runFactor;
+      this.leftLegPivot.rotation.x = stride * 0.85 * runFactor;
+      this.rightLegPivot.rotation.x = -stride * 0.85 * runFactor;
+      this.leftArmPivot.rotation.x = -stride * 0.72 * runFactor;
+      this.rightArmPivot.rotation.x = stride * 0.72 * runFactor;
+      this.rigRoot.position.y = bob;
+      this.headGroup.rotation.x = 0.08 * runFactor;
+    } else {
+      // Idle breathing animation
+      const breath = Math.sin(this.animTime * 2.8);
+      this.leftLegPivot.rotation.x = THREE.MathUtils.lerp(this.leftLegPivot.rotation.x, 0, dt * 10);
+      this.rightLegPivot.rotation.x = THREE.MathUtils.lerp(this.rightLegPivot.rotation.x, 0, dt * 10);
+      this.leftArmPivot.rotation.x = THREE.MathUtils.lerp(this.leftArmPivot.rotation.x, breath * 0.08, dt * 8);
+      this.rightArmPivot.rotation.x = THREE.MathUtils.lerp(this.rightArmPivot.rotation.x, -breath * 0.08, dt * 8);
+      this.rigRoot.position.y = breath * 0.03;
+      this.headGroup.rotation.x = breath * 0.04;
+    }
+
+    // Subtle landing squash & stretch
+    const sy = 1 - this.landingSquash * 0.16;
+    const sxz = 1 + this.landingSquash * 0.1;
+    this.rigRoot.scale.set(sxz, sy, sxz);
+
+    // Fusion Core spin & pulse
+    if (this.fusionCoreMesh) {
+      this.fusionCoreMesh.rotation.y += dt * 2.6;
+      this.fusionCoreMesh.rotation.x += dt * 1.3;
+      const pulse = 1 + Math.sin(this.animTime * 4.5) * 0.08;
+      this.fusionCoreMesh.scale.setScalar(pulse);
+    }
   }
 
   private buildStarfield(): void {
@@ -762,6 +898,7 @@ class DeadOrbitGame {
         this.grounded = true;
         this.standingPlatform = p;
         if (!wasGrounded) {
+          this.landingSquash = 1.0;
           this.sound.playLand();
         }
         if (p.def.kind === 'collapsing' && p.collapseState === 'idle') {
@@ -774,12 +911,9 @@ class DeadOrbitGame {
 
     this.playerGroup.position.copy(this.playerPos);
 
-    // Subtle spin on Fusion Core
-    const core = this.playerGroup.getObjectByName('fusionCore');
-    if (core) {
-      core.rotation.y += dt * 2.2;
-      core.rotation.x += dt * 1.1;
-    }
+    // Update articulated 3D character animation
+    const moveSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    this.animatePlayer(dt, moveSpeed);
 
     // Checkpoints
     for (const cp of this.checkpoints) {
@@ -855,6 +989,8 @@ class DeadOrbitGame {
 
     if (this.state === 'playing') {
       this.updateSimulation(dt);
+    } else if (this.state === 'menu') {
+      this.animatePlayer(dt, 0);
     } else if (this.state === 'death') {
       this.deathTimer -= dt;
       if (this.deathTimer <= 0) {
