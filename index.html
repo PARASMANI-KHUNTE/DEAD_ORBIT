@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>DEAD ORBIT — Aegis-9</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Main Menu Overlay -->
+    <div id="menu-overlay" class="overlay">
+      <div class="menu-card">
+        <div class="eyebrow">AEGIS-9 // ORBITAL DECAY DETECTED</div>
+        <h1 class="title">DEAD <span>ORBIT</span></h1>
+        <p class="subtitle">
+          Carry the last intact Fusion Core across 3 collapsing sectors to launch the Escape Pod.
+        </p>
+        <div class="menu-meta">
+          <div class="meta-box">
+            <span class="meta-label">BEST TIME</span>
+            <span id="menu-best-time" class="meta-value">--:--.--</span>
+          </div>
+          <div class="meta-box">
+            <span class="meta-label">CONTROLS</span>
+            <span class="meta-value">WASD / SPACE / ESC</span>
+          </div>
+        </div>
+        <div class="menu-actions">
+          <button id="btn-play" class="btn btn-primary">LAUNCH</button>
+          <button id="btn-sound-menu" class="btn btn-secondary">AUDIO: ON</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Active HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="hud-group">
+          <div class="hud-pill">
+            <span class="hud-label">SECTOR</span>
+            <span id="hud-level" class="hud-val">01 / CARGO DECK</span>
+          </div>
+          <div class="hud-pill">
+            <span class="hud-label">ELAPSED</span>
+            <span id="hud-timer" class="hud-val">00:00.0</span>
+          </div>
+        </div>
+        <div class="hud-group">
+          <div id="hud-countdown-wrap" class="hud-pill danger hidden">
+            <span class="hud-label">BURN-UP</span>
+            <span id="hud-countdown" class="hud-val">01:30.0</span>
+          </div>
+          <button id="btn-pause" class="hud-icon-btn" aria-label="Pause">II</button>
+        </div>
+      </div>
+
+      <!-- 3-second non-blocking radio log banner -->
+      <div id="radio-banner" class="radio-banner hidden">
+        <span class="radio-dot"></span>
+        <span id="radio-text"></span>
+      </div>
+
+      <!-- Mobile Touch Controls -->
+      <div id="mobile-controls" class="mobile-controls hidden">
+        <div id="joystick-zone" class="joystick-zone">
+          <div id="joystick-base" class="joystick-base">
+            <div id="joystick-knob" class="joystick-knob"></div>
+          </div>
+        </div>
+        <button id="btn-mobile-jump" class="mobile-jump-btn">JUMP</button>
+      </div>
+    </div>
+
+    <!-- Death / Reboot Fade Overlay -->
+    <div id="death-overlay" class="death-overlay hidden">
+      <div class="death-text">SIGNAL LOST — REBOOTING LAST CHECKPOINT</div>
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="pause-overlay" class="overlay hidden">
+      <div class="menu-card compact">
+        <div class="eyebrow">SYSTEM PAUSED</div>
+        <h2 class="title-sm">HOLDING ORBIT</h2>
+        <div class="menu-actions vertical">
+          <button id="btn-resume" class="btn btn-primary">RESUME</button>
+          <button id="btn-restart" class="btn btn-secondary">RESTART SECTOR</button>
+          <button id="btn-sound-pause" class="btn btn-secondary">AUDIO: ON</button>
+          <button id="btn-menu-from-pause" class="btn btn-ghost">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Victory Overlay -->
+    <div id="victory-overlay" class="overlay hidden">
+      <div class="menu-card">
+        <div class="eyebrow">ESCAPE POD LAUNCHED // AEGIS-9 LOST</div>
+        <h2 class="title">CORE <span>SECURED</span></h2>
+        <p class="subtitle">
+          MIRA: &ldquo;Core locked. Launch sequence active. Good work, 04.&rdquo;
+        </p>
+        <div class="menu-meta">
+          <div class="meta-box">
+            <span class="meta-label">FINAL TIME</span>
+            <span id="victory-time" class="meta-value">00:00.00</span>
+          </div>
+          <div class="meta-box">
+            <span class="meta-label">BEST TIME</span>
+            <span id="victory-best-time" class="meta-value">00:00.00</span>
+          </div>
+        </div>
+        <div class="menu-actions">
+          <button id="btn-play-again" class="btn btn-primary">PLAY AGAIN</button>
+          <button id="btn-menu-from-victory" class="btn btn-secondary">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

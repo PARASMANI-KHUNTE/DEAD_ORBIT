@@ -1,0 +1,887 @@
+import * as THREE from 'three';
+import { SoundEngine } from './audio';
+import { LEVELS, type LevelDef, type PlatformDef } from './levels';
+
+type GameState = 'menu' | 'playing' | 'paused' | 'death' | 'victory';
+
+interface RuntimePlatform {
+  def: PlatformDef;
+  mesh: THREE.Mesh;
+  basePos: THREE.Vector3;
+  prevPos: THREE.Vector3;
+  vel: THREE.Vector3;
+  collapseState: 'idle' | 'shaking' | 'dropped';
+  collapseTimer: number;
+  active: boolean;
+  doorOpen: boolean;
+}
+
+interface RuntimeSteam {
+  mesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  cycle: number;
+  onDuration: number;
+  phase: number;
+  active: boolean;
+}
+
+interface RuntimeCheckpoint {
+  x: number;
+  y: number;
+  z: number;
+  beacon: THREE.Mesh;
+  activated: boolean;
+}
+
+interface RuntimeLog {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  message: string;
+  fired: boolean;
+}
+
+const BEST_TIME_KEY = 'dead_orbit_best_time_ms';
+const GRAVITY = 28;
+const MOVE_SPEED = 9.2;
+const JUMP_SPEED = 11.4;
+const COYOTE_TIME = 0.1;
+const PLAYER_RADIUS = 0.48;
+const PLAYER_HEIGHT = 1.4;
+
+function formatTime(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const totalSeconds = clamped / 1000;
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.floor(totalSeconds % 60);
+  const tenths = Math.floor((clamped % 1000) / 100);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+function formatTimePrecise(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const totalSeconds = clamped / 1000;
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.floor(totalSeconds % 60);
+  const hundredths = Math.floor((clamped % 1000) / 10);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
+}
+
+class DeadOrbitGame {
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private sound = new SoundEngine();
+
+  private levelGroup = new THREE.Group();
+  private playerGroup = new THREE.Group();
+  private starfield: THREE.Points | null = null;
+  private goalGroup: THREE.Group | null = null;
+  private relayMesh: THREE.Mesh | null = null;
+  private relayActivated = false;
+
+  private state: GameState = 'menu';
+  private currentLevelIdx = 0;
+  private currentLevel: LevelDef = LEVELS[0];
+
+  private platforms: RuntimePlatform[] = [];
+  private steams: RuntimeSteam[] = [];
+  private checkpoints: RuntimeCheckpoint[] = [];
+  private logs: RuntimeLog[] = [];
+
+  private playerPos = new THREE.Vector3(0, 2, 0);
+  private playerVel = new THREE.Vector3();
+  private checkpointPos = new THREE.Vector3(0, 2, 0);
+  private grounded = false;
+  private coyoteTimer = 0;
+  private standingPlatform: RuntimePlatform | null = null;
+
+  private elapsedMs = 0;
+  private countdownRemaining = 0;
+  private levelClock = 0;
+  private radioTimeout: number | null = null;
+  private deathTimer = 0;
+  private launchAnim = false;
+  private launchProgress = 0;
+
+  // Input state
+  private keys = new Set<string>();
+  private joyVec = { x: 0, y: 0 };
+  private jumpQueued = false;
+
+  // Camera smooth state
+  private camOffset = new THREE.Vector3(0, 8.2, 11.8);
+  private camLookTarget = new THREE.Vector3();
+
+  // DOM refs
+  private menuOverlay = document.getElementById('menu-overlay')!;
+  private pauseOverlay = document.getElementById('pause-overlay')!;
+  private victoryOverlay = document.getElementById('victory-overlay')!;
+  private deathOverlay = document.getElementById('death-overlay')!;
+  private hud = document.getElementById('hud')!;
+  private hudLevel = document.getElementById('hud-level')!;
+  private hudTimer = document.getElementById('hud-timer')!;
+  private hudCountdownWrap = document.getElementById('hud-countdown-wrap')!;
+  private hudCountdown = document.getElementById('hud-countdown')!;
+  private radioBanner = document.getElementById('radio-banner')!;
+  private radioText = document.getElementById('radio-text')!;
+  private menuBestTime = document.getElementById('menu-best-time')!;
+  private victoryTime = document.getElementById('victory-time')!;
+  private victoryBestTime = document.getElementById('victory-best-time')!;
+  private btnSoundMenu = document.getElementById('btn-sound-menu')!;
+  private btnSoundPause = document.getElementById('btn-sound-pause')!;
+  private mobileControls = document.getElementById('mobile-controls')!;
+
+  private lastFrameTime = performance.now();
+
+  constructor() {
+    const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 180);
+    this.camera.position.set(0, 9, 13);
+
+    this.scene.add(this.levelGroup);
+    this.buildPlayer();
+    this.scene.add(this.playerGroup);
+    this.buildStarfield();
+
+    this.loadLevel(0, true);
+    this.refreshBestTimeUI();
+    this.bindEvents();
+    this.detectMobileControls();
+
+    requestAnimationFrame(this.loop);
+  }
+
+  private buildPlayer(): void {
+    // UNIT-04 body
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, metalness: 0.45, roughness: 0.35 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.4 });
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.82, 0.62), bodyMat);
+    torso.position.y = 0.65;
+    this.playerGroup.add(torso);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.2, 0.12), coreMat);
+    visor.position.set(0, 0.84, -0.3);
+    this.playerGroup.add(visor);
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.28, 12), darkMat);
+    base.position.y = 0.14;
+    this.playerGroup.add(base);
+
+    // The intact Fusion Core carried on UNIT-04's back
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 1), coreMat);
+    core.position.set(0, 0.72, 0.42);
+    core.name = 'fusionCore';
+    this.playerGroup.add(core);
+
+    const coreLight = new THREE.PointLight(0x22d3ee, 4, 9);
+    coreLight.position.set(0, 0.85, 0.5);
+    this.playerGroup.add(coreLight);
+  }
+
+  private buildStarfield(): void {
+    const count = 750;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 180;
+      positions[i * 3 + 1] = (Math.random() - 0.5) * 110;
+      positions[i * 3 + 2] = -Math.random() * 140 + 25;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({ color: 0xcbd5e1, size: 0.45, transparent: true, opacity: 0.85 });
+    this.starfield = new THREE.Points(geo, mat);
+    this.scene.add(this.starfield);
+  }
+
+  private clearLevel(): void {
+    while (this.levelGroup.children.length > 0) {
+      this.levelGroup.remove(this.levelGroup.children[0]);
+    }
+    this.platforms = [];
+    this.steams = [];
+    this.checkpoints = [];
+    this.logs = [];
+    this.goalGroup = null;
+    this.relayMesh = null;
+    this.relayActivated = false;
+    this.standingPlatform = null;
+    this.launchAnim = false;
+    this.launchProgress = 0;
+  }
+
+  private loadLevel(index: number, keepMenuState = false): void {
+    this.clearLevel();
+    this.currentLevelIdx = index;
+    const def = LEVELS[index];
+    this.currentLevel = def;
+    this.levelClock = 0;
+
+    this.scene.background = new THREE.Color(def.bgColor);
+    this.scene.fog = new THREE.Fog(def.fogColor, def.fogNear, def.fogFar);
+
+    // Lighting
+    const amb = new THREE.AmbientLight(0xdbeafe, def.ambientIntensity);
+    this.levelGroup.add(amb);
+
+    const dir = new THREE.DirectionalLight(0xffffff, 1.0);
+    dir.position.set(12, 24, 14);
+    this.levelGroup.add(dir);
+
+    const accent = new THREE.PointLight(def.accentColor, 6, 48);
+    accent.position.set(0, 9, -28);
+    this.levelGroup.add(accent);
+
+    if (this.starfield) {
+      this.starfield.visible = index === 2;
+    }
+
+    // Platforms
+    const solidMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.4, roughness: 0.65 });
+    const movingMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.25,
+      metalness: 0.5,
+      roughness: 0.4,
+    });
+
+    for (const p of def.platforms) {
+      const geo = new THREE.BoxGeometry(p.w, p.h, p.d);
+      let mat = solidMat;
+      if (p.kind === 'collapsing') {
+        mat = new THREE.MeshStandardMaterial({
+          color: 0x475569,
+          emissive: 0xef4444,
+          emissiveIntensity: 0.22,
+          roughness: 0.55,
+        });
+      } else if (p.kind === 'moving') {
+        mat = movingMat;
+      } else if (p.kind === 'door') {
+        mat = new THREE.MeshStandardMaterial({
+          color: p.color ?? 0xef4444,
+          emissive: p.color ?? 0xef4444,
+          emissiveIntensity: 0.5,
+          roughness: 0.35,
+        });
+      }
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(p.x, p.y, p.z);
+      this.levelGroup.add(mesh);
+
+      // Subtle edge trim on solid platforms
+      if (!p.kind || p.kind === 'solid') {
+        const trimGeo = new THREE.BoxGeometry(p.w + 0.08, 0.08, p.d + 0.08);
+        const trimMat = new THREE.MeshBasicMaterial({ color: def.accentColor, transparent: true, opacity: 0.32 });
+        const trim = new THREE.Mesh(trimGeo, trimMat);
+        trim.position.y = p.h * 0.5 - 0.02;
+        mesh.add(trim);
+      }
+
+      this.platforms.push({
+        def: p,
+        mesh,
+        basePos: new THREE.Vector3(p.x, p.y, p.z),
+        prevPos: new THREE.Vector3(p.x, p.y, p.z),
+        vel: new THREE.Vector3(),
+        collapseState: 'idle',
+        collapseTimer: 0,
+        active: true,
+        doorOpen: false,
+      });
+    }
+
+    // Crates
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8, metalness: 0.2 });
+    for (const c of def.crates) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.h, c.d), crateMat);
+      m.position.set(c.x, c.y, c.z);
+      this.levelGroup.add(m);
+    }
+
+    // Checkpoints
+    for (const cp of def.checkpoints) {
+      const pad = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.95, 1.05, 0.14, 16),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0xf59e0b, emissiveIntensity: 0.8 }),
+      );
+      pad.position.set(cp.x, cp.y + 0.04, cp.z);
+      this.levelGroup.add(pad);
+
+      const beacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.12, 0.12, 2.2, 8),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.55 }),
+      );
+      beacon.position.set(cp.x, cp.y + 1.2, cp.z);
+      this.levelGroup.add(beacon);
+
+      this.checkpoints.push({ x: cp.x, y: cp.y, z: cp.z, beacon, activated: false });
+    }
+
+    // Steam hazards
+    for (const s of def.steam) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(s.w, s.h, s.d),
+        new THREE.MeshBasicMaterial({ color: 0xfca5a5, transparent: true, opacity: 0.65 }),
+      );
+      mesh.position.set(s.x, s.y, s.z);
+      mesh.visible = false;
+      this.levelGroup.add(mesh);
+      this.steams.push({ ...s, mesh, active: false });
+    }
+
+    // Power relay switch (Level 2)
+    if (def.relaySwitch) {
+      const sw = def.relaySwitch;
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.55, 1.2, 0.55),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b }),
+      );
+      post.position.set(sw.x, sw.y - 0.1, sw.z);
+      this.levelGroup.add(post);
+
+      this.relayMesh = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.42, 0),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 1.8 }),
+      );
+      this.relayMesh.position.set(sw.x, sw.y + 0.9, sw.z);
+      this.levelGroup.add(this.relayMesh);
+    }
+
+    // Logs
+    this.logs = def.logs.map((l) => ({ ...l, fired: false }));
+
+    // Goal (Airlock Portal or Escape Pod)
+    const g = def.goal;
+    this.goalGroup = new THREE.Group();
+    this.goalGroup.position.set(g.x, g.y, g.z);
+    if (g.isEscapePod) {
+      const hull = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.15, 1.45, 3.6, 12),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.55, roughness: 0.3 }),
+      );
+      hull.position.y = 1.2;
+      this.goalGroup.add(hull);
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(1.15, 1.6, 12),
+        new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x22d3ee, emissiveIntensity: 0.7 }),
+      );
+      cone.position.y = 3.8;
+      this.goalGroup.add(cone);
+      const glow = new THREE.PointLight(0x22d3ee, 8, 18);
+      glow.position.y = 2;
+      this.goalGroup.add(glow);
+    } else {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.8, 0.22, 12, 24),
+        new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x22d3ee, emissiveIntensity: 1.6 }),
+      );
+      ring.position.y = 0.8;
+      this.goalGroup.add(ring);
+    }
+    this.levelGroup.add(this.goalGroup);
+
+    // Spawn player
+    this.checkpointPos.set(def.spawn.x, def.spawn.y, def.spawn.z);
+    this.resetPlayerToCheckpoint();
+
+    // Countdown
+    if (def.countdownSeconds) {
+      this.countdownRemaining = def.countdownSeconds;
+      this.hudCountdownWrap.classList.remove('hidden');
+      this.sound.setAlarmPitch(true);
+    } else {
+      this.countdownRemaining = 0;
+      this.hudCountdownWrap.classList.add('hidden');
+      this.sound.setAlarmPitch(false);
+    }
+
+    this.hudLevel.textContent = `${def.code} / ${def.name}`;
+
+    if (!keepMenuState) {
+      this.setState('playing');
+    }
+  }
+
+  private resetPlayerToCheckpoint(): void {
+    this.playerPos.copy(this.checkpointPos);
+    this.playerVel.set(0, 0, 0);
+    this.grounded = false;
+    this.coyoteTimer = 0;
+    this.standingPlatform = null;
+    this.playerGroup.position.copy(this.playerPos);
+
+    for (const p of this.platforms) {
+      if (p.def.kind === 'collapsing') {
+        p.collapseState = 'idle';
+        p.collapseTimer = 0;
+        p.active = true;
+        p.mesh.visible = true;
+        p.mesh.position.copy(p.basePos);
+      }
+    }
+  }
+
+  private showRadio(message: string): void {
+    this.sound.playRadio();
+    this.radioText.textContent = message;
+    this.radioBanner.classList.remove('hidden');
+    if (this.radioTimeout !== null) {
+      window.clearTimeout(this.radioTimeout);
+    }
+    this.radioTimeout = window.setTimeout(() => {
+      this.radioBanner.classList.add('hidden');
+    }, 3400);
+  }
+
+  private setState(next: GameState): void {
+    this.state = next;
+    this.menuOverlay.classList.toggle('hidden', next !== 'menu');
+    this.pauseOverlay.classList.toggle('hidden', next !== 'paused');
+    this.victoryOverlay.classList.toggle('hidden', next !== 'victory');
+    this.deathOverlay.classList.toggle('hidden', next !== 'death');
+    this.hud.classList.toggle('hidden', next === 'menu' || next === 'victory');
+  }
+
+  private startGame(): void {
+    this.sound.unlock();
+    this.elapsedMs = 0;
+    this.loadLevel(0, false);
+    this.setState('playing');
+  }
+
+  private togglePause(): void {
+    if (this.state === 'playing') {
+      this.setState('paused');
+    } else if (this.state === 'paused') {
+      this.setState('playing');
+    }
+  }
+
+  private triggerDeath(): void {
+    if (this.state !== 'playing') return;
+    this.sound.playDeath();
+    this.deathTimer = 0.95;
+    this.setState('death');
+  }
+
+  private triggerVictory(): void {
+    this.sound.playVictory();
+    this.launchAnim = true;
+    this.launchProgress = 0;
+
+    const prevBest = Number(localStorage.getItem(BEST_TIME_KEY) || '0');
+    let best = prevBest;
+    if (!prevBest || this.elapsedMs < prevBest) {
+      best = this.elapsedMs;
+      localStorage.setItem(BEST_TIME_KEY, String(best));
+    }
+    this.victoryTime.textContent = formatTimePrecise(this.elapsedMs);
+    this.victoryBestTime.textContent = formatTimePrecise(best);
+    this.refreshBestTimeUI();
+    this.setState('victory');
+  }
+
+  private refreshBestTimeUI(): void {
+    const prevBest = Number(localStorage.getItem(BEST_TIME_KEY) || '0');
+    this.menuBestTime.textContent = prevBest > 0 ? formatTimePrecise(prevBest) : '--:--.--';
+  }
+
+  private updateAudioButtons(): void {
+    const label = `AUDIO: ${this.sound.isEnabled() ? 'ON' : 'OFF'}`;
+    this.btnSoundMenu.textContent = label;
+    this.btnSoundPause.textContent = label;
+  }
+
+  private detectMobileControls(): void {
+    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    if (isTouch) {
+      this.mobileControls.classList.remove('hidden');
+    }
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+        e.preventDefault();
+      }
+      if (e.code === 'Escape' && (this.state === 'playing' || this.state === 'paused')) {
+        this.togglePause();
+        return;
+      }
+      if (e.code === 'Space' && !this.keys.has('Space')) {
+        this.jumpQueued = true;
+      }
+      this.keys.add(e.code);
+    });
+
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+    });
+
+    document.getElementById('btn-play')!.addEventListener('click', () => this.startGame());
+    document.getElementById('btn-play-again')!.addEventListener('click', () => this.startGame());
+    document.getElementById('btn-pause')!.addEventListener('click', () => this.togglePause());
+    document.getElementById('btn-resume')!.addEventListener('click', () => this.setState('playing'));
+    document.getElementById('btn-restart')!.addEventListener('click', () => {
+      this.loadLevel(this.currentLevelIdx, false);
+    });
+    document.getElementById('btn-menu-from-pause')!.addEventListener('click', () => {
+      this.loadLevel(0, true);
+      this.setState('menu');
+    });
+    document.getElementById('btn-menu-from-victory')!.addEventListener('click', () => {
+      this.loadLevel(0, true);
+      this.setState('menu');
+    });
+
+    const onSoundToggle = () => {
+      this.sound.unlock();
+      this.sound.toggle();
+      this.updateAudioButtons();
+    };
+    this.btnSoundMenu.addEventListener('click', onSoundToggle);
+    this.btnSoundPause.addEventListener('click', onSoundToggle);
+
+    // Mobile virtual joystick
+    const joyZone = document.getElementById('joystick-zone')!;
+    const joyKnob = document.getElementById('joystick-knob')!;
+    let joyOrigin: { x: number; y: number } | null = null;
+    const maxDist = 40;
+
+    joyZone.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      const rect = joyZone.getBoundingClientRect();
+      joyOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      this.updateJoystick(t.clientX, t.clientY, joyOrigin, maxDist, joyKnob);
+    }, { passive: true });
+
+    joyZone.addEventListener('touchmove', (e) => {
+      if (!joyOrigin) return;
+      const t = e.touches[0];
+      this.updateJoystick(t.clientX, t.clientY, joyOrigin, maxDist, joyKnob);
+    }, { passive: true });
+
+    const resetJoy = () => {
+      joyOrigin = null;
+      this.joyVec.x = 0;
+      this.joyVec.y = 0;
+      joyKnob.style.transform = 'translate(0px, 0px)';
+    };
+    joyZone.addEventListener('touchend', resetJoy);
+    joyZone.addEventListener('touchcancel', resetJoy);
+
+    document.getElementById('btn-mobile-jump')!.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      this.sound.unlock();
+      this.jumpQueued = true;
+    });
+  }
+
+  private updateJoystick(
+    cx: number,
+    cy: number,
+    origin: { x: number; y: number },
+    maxDist: number,
+    knob: HTMLElement,
+  ): void {
+    let dx = cx - origin.x;
+    let dy = cy - origin.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxDist) {
+      dx = (dx / dist) * maxDist;
+      dy = (dy / dist) * maxDist;
+    }
+    this.joyVec.x = dx / maxDist;
+    this.joyVec.y = dy / maxDist;
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+  }
+
+  private updateSimulation(dt: number): void {
+    this.levelClock += dt;
+    this.elapsedMs += dt * 1000;
+    this.hudTimer.textContent = formatTime(this.elapsedMs);
+
+    // Countdown timer for Level 3
+    if (this.currentLevel.countdownSeconds) {
+      this.countdownRemaining = Math.max(0, this.countdownRemaining - dt);
+      this.hudCountdown.textContent = formatTime(this.countdownRemaining * 1000);
+      if (this.countdownRemaining <= 0) {
+        this.triggerDeath();
+        return;
+      }
+    }
+
+    // Update platforms
+    for (const p of this.platforms) {
+      p.prevPos.copy(p.mesh.position);
+
+      if (p.def.kind === 'moving') {
+        const amp = p.def.moveAmp ?? 3;
+        const speed = p.def.moveSpeed ?? 1.2;
+        const phase = p.def.movePhase ?? 0;
+        const offset = Math.sin(this.levelClock * speed + phase) * amp;
+        if (p.def.moveAxis === 'x') p.mesh.position.x = p.basePos.x + offset;
+        else if (p.def.moveAxis === 'y') p.mesh.position.y = p.basePos.y + offset;
+        else if (p.def.moveAxis === 'z') p.mesh.position.z = p.basePos.z + offset;
+      } else if (p.def.kind === 'collapsing') {
+        if (p.collapseState === 'shaking') {
+          p.collapseTimer -= dt;
+          p.mesh.position.x = p.basePos.x + (Math.random() - 0.5) * 0.14;
+          p.mesh.position.z = p.basePos.z + (Math.random() - 0.5) * 0.14;
+          if (p.collapseTimer <= 0) {
+            p.collapseState = 'dropped';
+            p.collapseTimer = 4.0;
+            p.active = false;
+            p.mesh.visible = false;
+          }
+        } else if (p.collapseState === 'dropped') {
+          p.collapseTimer -= dt;
+          if (p.collapseTimer <= 0) {
+            p.collapseState = 'idle';
+            p.active = true;
+            p.mesh.visible = true;
+            p.mesh.position.copy(p.basePos);
+          }
+        }
+      } else if (p.def.kind === 'door' && p.doorOpen) {
+        const targetY = p.basePos.y + 6.5;
+        p.mesh.position.y = THREE.MathUtils.lerp(p.mesh.position.y, targetY, Math.min(1, dt * 4.5));
+        if (p.mesh.position.y > p.basePos.y + 3.2) p.active = false;
+      }
+
+      p.vel.subVectors(p.mesh.position, p.prevPos);
+    }
+
+    // Carry player with moving platform
+    if (this.grounded && this.standingPlatform) {
+      this.playerPos.add(this.standingPlatform.vel);
+    }
+
+    // Read movement input
+    let ix = this.joyVec.x;
+    let iz = this.joyVec.y;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iz -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iz += 1;
+    const mag = Math.hypot(ix, iz);
+    if (mag > 1) {
+      ix /= mag;
+      iz /= mag;
+    }
+
+    this.playerVel.x = ix * MOVE_SPEED;
+    this.playerVel.z = iz * MOVE_SPEED;
+
+    // Face movement direction
+    if (mag > 0.08) {
+      const targetAngle = Math.atan2(ix, iz) + Math.PI;
+      this.playerGroup.rotation.y = targetAngle;
+    }
+
+    // Coyote time + jump
+    if (this.grounded) {
+      this.coyoteTimer = COYOTE_TIME;
+    } else {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
+
+    if (this.jumpQueued) {
+      this.jumpQueued = false;
+      if (this.coyoteTimer > 0) {
+        this.playerVel.y = JUMP_SPEED;
+        this.grounded = false;
+        this.coyoteTimer = 0;
+        this.standingPlatform = null;
+        this.sound.playJump();
+      }
+    }
+
+    // Gravity
+    this.playerVel.y -= GRAVITY * dt;
+
+    // Integrate & resolve collisions
+    const prevY = this.playerPos.y;
+    this.playerPos.x += this.playerVel.x * dt;
+    this.playerPos.z += this.playerVel.z * dt;
+    this.playerPos.y += this.playerVel.y * dt;
+
+    const wasGrounded = this.grounded;
+    this.grounded = false;
+    this.standingPlatform = null;
+
+    for (const p of this.platforms) {
+      if (!p.active) continue;
+      const hx = p.def.w * 0.5 + PLAYER_RADIUS;
+      const hz = p.def.d * 0.5 + PLAYER_RADIUS;
+      const top = p.mesh.position.y + p.def.h * 0.5;
+      const bottom = p.mesh.position.y - p.def.h * 0.5;
+
+      const insideXZ =
+        Math.abs(this.playerPos.x - p.mesh.position.x) < hx &&
+        Math.abs(this.playerPos.z - p.mesh.position.z) < hz;
+
+      if (!insideXZ) continue;
+
+      if (p.def.kind === 'door') {
+        if (this.playerPos.y < top && this.playerPos.y + PLAYER_HEIGHT > bottom) {
+          this.playerPos.z = p.mesh.position.z + hz;
+        }
+        continue;
+      }
+
+      if (this.playerVel.y <= 0 && prevY >= top - 0.35 && this.playerPos.y <= top) {
+        this.playerPos.y = top;
+        this.playerVel.y = 0;
+        this.grounded = true;
+        this.standingPlatform = p;
+        if (!wasGrounded) {
+          this.sound.playLand();
+        }
+        if (p.def.kind === 'collapsing' && p.collapseState === 'idle') {
+          p.collapseState = 'shaking';
+          p.collapseTimer = 0.6;
+          this.sound.playTileShake();
+        }
+      }
+    }
+
+    this.playerGroup.position.copy(this.playerPos);
+
+    // Subtle spin on Fusion Core
+    const core = this.playerGroup.getObjectByName('fusionCore');
+    if (core) {
+      core.rotation.y += dt * 2.2;
+      core.rotation.x += dt * 1.1;
+    }
+
+    // Checkpoints
+    for (const cp of this.checkpoints) {
+      if (!cp.activated && Math.hypot(this.playerPos.x - cp.x, this.playerPos.z - cp.z) < 1.8) {
+        cp.activated = true;
+        this.checkpointPos.set(cp.x, cp.y + 0.6, cp.z);
+        (cp.beacon.material as THREE.MeshBasicMaterial).color.setHex(0x22d3ee);
+        this.sound.playCheckpoint();
+      }
+    }
+
+    // Radio log triggers
+    for (const l of this.logs) {
+      if (!l.fired && Math.hypot(this.playerPos.x - l.x, this.playerPos.z - l.z) < l.radius) {
+        l.fired = true;
+        this.showRadio(l.message);
+      }
+    }
+
+    // Relay switch
+    if (this.currentLevel.relaySwitch && this.relayMesh && !this.relayActivated) {
+      const sw = this.currentLevel.relaySwitch;
+      this.relayMesh.rotation.y += dt * 2.5;
+      if (Math.hypot(this.playerPos.x - sw.x, this.playerPos.z - sw.z) < 1.6) {
+        this.relayActivated = true;
+        (this.relayMesh.material as THREE.MeshStandardMaterial).color.setHex(0x22d3ee);
+        (this.relayMesh.material as THREE.MeshStandardMaterial).emissive.setHex(0x22d3ee);
+        for (const p of this.platforms) {
+          if (p.def.kind === 'door') p.doorOpen = true;
+        }
+        this.sound.playRelay();
+        this.showRadio('MIRA: "Backup power rerouted. Airlock ahead. Orbit decay accelerating."');
+      }
+    }
+
+    // Steam hazards
+    for (const s of this.steams) {
+      const t = (this.levelClock + s.phase) % s.cycle;
+      s.active = t < s.onDuration;
+      s.mesh.visible = s.active;
+      if (s.active) {
+        const hitX = Math.abs(this.playerPos.x - s.x) < s.w * 0.5 + 0.2;
+        const hitZ = Math.abs(this.playerPos.z - s.z) < s.d * 0.5 + 0.2;
+        const hitY = this.playerPos.y < s.y + s.h * 0.5 && this.playerPos.y + PLAYER_HEIGHT > s.y - s.h * 0.5;
+        if (hitX && hitZ && hitY) {
+          this.triggerDeath();
+          return;
+        }
+      }
+    }
+
+    // Fall check
+    if (this.playerPos.y < this.currentLevel.fallY) {
+      this.triggerDeath();
+      return;
+    }
+
+    // Goal check
+    const g = this.currentLevel.goal;
+    if (Math.hypot(this.playerPos.x - g.x, this.playerPos.z - g.z) < (g.isEscapePod ? 2.6 : 2.1)) {
+      if (this.currentLevelIdx < LEVELS.length - 1) {
+        this.sound.playCheckpoint();
+        this.loadLevel(this.currentLevelIdx + 1, false);
+      } else {
+        this.triggerVictory();
+      }
+    }
+  }
+
+  private loop = (now: number): void => {
+    const dt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
+    this.lastFrameTime = now;
+
+    if (this.state === 'playing') {
+      this.updateSimulation(dt);
+    } else if (this.state === 'death') {
+      this.deathTimer -= dt;
+      if (this.deathTimer <= 0) {
+        this.resetPlayerToCheckpoint();
+        if (this.currentLevel.countdownSeconds && this.countdownRemaining <= 0) {
+          this.countdownRemaining = this.currentLevel.countdownSeconds;
+        }
+        this.setState('playing');
+      }
+    } else if (this.launchAnim && this.goalGroup) {
+      this.launchProgress += dt;
+      this.goalGroup.position.y += dt * 7.5;
+      this.goalGroup.rotation.y += dt * 1.4;
+    }
+
+    // Smooth camera follow
+    const desiredCam = this.playerPos.clone().add(this.camOffset);
+    if (this.state === 'menu') {
+      desiredCam.set(Math.sin(now * 0.0003) * 4, 8, 12);
+    }
+    this.camera.position.lerp(desiredCam, Math.min(1, dt * 6));
+    this.camLookTarget.lerp(this.playerPos.clone().add(new THREE.Vector3(0, 1.0, -3.2)), Math.min(1, dt * 7));
+    this.camera.lookAt(this.camLookTarget);
+
+    this.renderer.render(this.scene, this.camera);
+    requestAnimationFrame(this.loop);
+  };
+}
+
+new DeadOrbitGame();
