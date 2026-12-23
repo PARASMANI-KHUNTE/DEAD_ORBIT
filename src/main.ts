@@ -1348,15 +1348,41 @@ class DeadOrbitGame {
     this.camera.getWorldDirection(camDir);
     const origin = this.fpsMode
       ? this.camera.position.clone().addScaledVector(camDir, 0.7)
-      : this.playerPos.clone().add(new THREE.Vector3(0, 1.25, 0));
-    const aimPoint = this.camera.position.clone().addScaledVector(camDir, 45);
-    const dir = aimPoint.sub(origin).normalize();
+      : this.playerPos.clone().add(new THREE.Vector3(0, 1.15, 0));
+
+    let dir: THREE.Vector3;
+    if (this.fpsMode) {
+      dir = camDir.clone().normalize();
+    } else {
+      // Horizontal camera forward in 3rd-person so shots don't dive into the floor
+      dir = new THREE.Vector3(camDir.x, 0, camDir.z);
+      if (dir.lengthSq() < 0.001) dir.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw));
+      dir.normalize();
+
+      // Gentle aim-assist toward any live alien hostile in a forward cone
+      let bestScore = 0.86; // ~30 deg cone
+      let bestTarget: THREE.Vector3 | null = null;
+      for (const h of this.hostiles) {
+        if (!h.alive) continue;
+        const targetPos = h.group.position.clone().add(new THREE.Vector3(0, 0.85, 0));
+        const toEnemy = targetPos.clone().sub(origin);
+        const dist = toEnemy.length();
+        if (dist > 32 || dist < 0.2) continue;
+        toEnemy.normalize();
+        const dot = dir.dot(new THREE.Vector3(toEnemy.x, 0, toEnemy.z).normalize());
+        if (dot > bestScore) {
+          bestScore = dot;
+          bestTarget = toEnemy;
+        }
+      }
+      if (bestTarget) dir = bestTarget;
+    }
 
     const bolt = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18, 8, 8),
+      new THREE.SphereGeometry(0.22, 8, 8),
       new THREE.MeshBasicMaterial({ color: 0x22d3ee }),
     );
-    bolt.position.copy(origin).addScaledVector(dir, 0.5);
+    bolt.position.copy(origin).addScaledVector(dir, 0.55);
     this.scene.add(bolt);
     this.projectiles.push({ mesh: bolt, vel: dir.multiplyScalar(48), fromPlayer: true, life: 1.5 });
   }
@@ -1509,8 +1535,10 @@ class DeadOrbitGame {
     });
 
     const canvas = this.renderer.domElement;
-    canvas.addEventListener('mousedown', (e) => {
-      if (e.button === 0 && (this.state === 'playing' || this.state === 'space')) {
+    window.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if ((e.target as HTMLElement)?.closest('button')) return;
+      if (this.state === 'playing' || this.state === 'space') {
         this.firePlayerShot();
       }
     });
@@ -2052,29 +2080,41 @@ class DeadOrbitGame {
       }
     }
 
-    // Projectiles
+    // Projectiles (segment-to-sphere collision so fast bolts never tunnel)
+    const seg = new THREE.Line3();
+    const closestPt = new THREE.Vector3();
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
+      const startPos = p.mesh.position.clone();
       p.mesh.position.addScaledVector(p.vel, dt);
+      seg.set(startPos, p.mesh.position);
       let remove = p.life <= 0;
 
       if (p.fromPlayer) {
         for (const h of this.hostiles) {
-          if (h.alive && p.mesh.position.distanceTo(h.group.position.clone().add(new THREE.Vector3(0, 0.7, 0))) < 1.8) {
+          if (!h.alive) continue;
+          const center = h.group.position.clone().add(new THREE.Vector3(0, 0.85, 0));
+          seg.closestPointToPoint(center, true, closestPt);
+          const hitRadius = h.kind === 'boss' ? 2.4 : 1.9;
+          if (closestPt.distanceTo(center) < hitRadius) {
             h.hp -= 1;
             remove = true;
+            this.sound.playExplosion();
             if (h.hp <= 0) {
               h.alive = false;
               h.group.visible = false;
-              this.sound.playExplosion();
             }
             break;
           }
         }
-      } else if (p.mesh.position.distanceTo(this.playerPos.clone().add(new THREE.Vector3(0, 0.9, 0))) < 0.85) {
-        this.damagePlayer(20);
-        remove = true;
+      } else {
+        const playerCenter = this.playerPos.clone().add(new THREE.Vector3(0, 0.9, 0));
+        seg.closestPointToPoint(playerCenter, true, closestPt);
+        if (closestPt.distanceTo(playerCenter) < 0.85) {
+          this.damagePlayer(20);
+          remove = true;
+        }
       }
 
       if (remove) {
