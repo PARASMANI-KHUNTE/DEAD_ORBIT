@@ -188,6 +188,7 @@ class DeadOrbitGame {
 
   private state: GameState = 'menu';
   private pausedFromState: 'space' | 'playing' = 'playing';
+  private deathFromState: 'space' | 'playing' = 'playing';
   private fpsMode = false;
   private currentLevelIdx = 0;
   private currentLevel: LevelDef = LEVELS[0];
@@ -1418,6 +1419,7 @@ class DeadOrbitGame {
 
   private triggerDeath(): void {
     if (this.state !== 'playing' && this.state !== 'space') return;
+    this.deathFromState = this.state;
     this.sound.playDeath();
     this.deathTimer = 0.95;
     this.setState('death');
@@ -2129,7 +2131,7 @@ class DeadOrbitGame {
     } else if (this.state === 'death') {
       this.deathTimer -= dt;
       if (this.deathTimer <= 0) {
-        if (this.pausedFromState === 'space' && this.spaceGroup.visible) {
+        if (this.deathFromState === 'space') {
           this.startSpacePrologue();
         } else {
           this.resetPlayerToCheckpoint();
