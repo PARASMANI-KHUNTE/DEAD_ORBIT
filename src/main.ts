@@ -130,8 +130,13 @@ class DeadOrbitGame {
   private joyVec = { x: 0, y: 0 };
   private jumpQueued = false;
 
-  // Camera smooth state
-  private camOffset = new THREE.Vector3(0, 8.2, 11.8);
+  // Camera smooth state + 3D mouse orbit
+  private camYaw = 0;
+  private camPitch = 0.42;
+  private camDist = 13.5;
+  private isDraggingCam = false;
+  private lastMouseX = 0;
+  private lastMouseY = 0;
   private camLookTarget = new THREE.Vector3();
 
   // DOM refs
@@ -142,6 +147,7 @@ class DeadOrbitGame {
   private hud = document.getElementById('hud')!;
   private hudLevel = document.getElementById('hud-level')!;
   private hudTimer = document.getElementById('hud-timer')!;
+  private hudTask = document.getElementById('hud-task')!;
   private hudCountdownWrap = document.getElementById('hud-countdown-wrap')!;
   private hudCountdown = document.getElementById('hud-countdown')!;
   private radioBanner = document.getElementById('radio-banner')!;
@@ -630,6 +636,7 @@ class DeadOrbitGame {
     }
 
     this.hudLevel.textContent = `${def.code} / ${def.name}`;
+    this.updateTaskUI();
 
     if (!keepMenuState) {
       this.setState('playing');
@@ -715,6 +722,18 @@ class DeadOrbitGame {
     this.setState('victory');
   }
 
+  private updateTaskUI(): void {
+    if (this.currentLevelIdx === 0) {
+      this.hudTask.textContent = 'CROSS CARGO DECK TO AIRLOCK';
+    } else if (this.currentLevelIdx === 1) {
+      this.hudTask.textContent = this.relayActivated
+        ? 'GATE OPEN — ENTER AIRLOCK'
+        : 'ACTIVATE POWER RELAY SWITCH';
+    } else {
+      this.hudTask.textContent = 'REACH ESCAPE POD BEFORE 00:00';
+    }
+  }
+
   private refreshBestTimeUI(): void {
     const prevBest = Number(localStorage.getItem(BEST_TIME_KEY) || '0');
     this.menuBestTime.textContent = prevBest > 0 ? formatTimePrecise(prevBest) : '--:--.--';
@@ -757,6 +776,30 @@ class DeadOrbitGame {
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
     });
+
+    // 3D Mouse orbit & scroll zoom
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('mousedown', (e) => {
+      this.isDraggingCam = true;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+    });
+    window.addEventListener('mouseup', () => {
+      this.isDraggingCam = false;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!this.isDraggingCam) return;
+      const dx = e.clientX - this.lastMouseX;
+      const dy = e.clientY - this.lastMouseY;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+      this.camYaw -= dx * 0.0065;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, 0.16, 1.05);
+    });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      this.camDist = THREE.MathUtils.clamp(this.camDist + e.deltaY * 0.012, 7, 22);
+    }, { passive: false });
 
     document.getElementById('btn-play')!.addEventListener('click', () => this.startGame());
     document.getElementById('btn-play-again')!.addEventListener('click', () => this.startGame());
@@ -910,12 +953,20 @@ class DeadOrbitGame {
       iz /= mag;
     }
 
-    this.playerVel.x = ix * MOVE_SPEED;
-    this.playerVel.z = iz * MOVE_SPEED;
+    // Camera-relative movement direction
+    const forwardX = -Math.sin(this.camYaw);
+    const forwardZ = -Math.cos(this.camYaw);
+    const rightX = Math.cos(this.camYaw);
+    const rightZ = -Math.sin(this.camYaw);
+    const worldX = rightX * ix + forwardX * -iz;
+    const worldZ = rightZ * ix + forwardZ * -iz;
+
+    this.playerVel.x = worldX * MOVE_SPEED;
+    this.playerVel.z = worldZ * MOVE_SPEED;
 
     // Face movement direction
     if (mag > 0.08) {
-      const targetAngle = Math.atan2(ix, iz) + Math.PI;
+      const targetAngle = Math.atan2(worldX, worldZ) + Math.PI;
       this.playerGroup.rotation.y = targetAngle;
     }
 
@@ -1023,6 +1074,7 @@ class DeadOrbitGame {
           if (p.def.kind === 'door') p.doorOpen = true;
         }
         this.sound.playRelay();
+        this.updateTaskUI();
         this.showRadio('MIRA: "Backup power rerouted. Airlock ahead. Orbit decay accelerating."');
       }
     }
@@ -1084,13 +1136,16 @@ class DeadOrbitGame {
       this.goalGroup.rotation.y += dt * 1.4;
     }
 
-    // Smooth camera follow
-    const desiredCam = this.playerPos.clone().add(this.camOffset);
+    // Smooth 3D orbit camera follow
+    const offsetX = Math.sin(this.camYaw) * Math.cos(this.camPitch) * this.camDist;
+    const offsetY = Math.sin(this.camPitch) * this.camDist;
+    const offsetZ = Math.cos(this.camYaw) * Math.cos(this.camPitch) * this.camDist;
+    const desiredCam = this.playerPos.clone().add(new THREE.Vector3(offsetX, offsetY, offsetZ));
     if (this.state === 'menu') {
       desiredCam.set(Math.sin(now * 0.0003) * 4, 8, 12);
     }
-    this.camera.position.lerp(desiredCam, Math.min(1, dt * 6));
-    this.camLookTarget.lerp(this.playerPos.clone().add(new THREE.Vector3(0, 1.0, -3.2)), Math.min(1, dt * 7));
+    this.camera.position.lerp(desiredCam, Math.min(1, dt * 7));
+    this.camLookTarget.lerp(this.playerPos.clone().add(new THREE.Vector3(0, 1.15, 0)), Math.min(1, dt * 8));
     this.camera.lookAt(this.camLookTarget);
 
     // Subtle flickering emergency lights
