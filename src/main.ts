@@ -70,7 +70,7 @@ interface RuntimeTeammate {
 }
 
 interface RuntimeHostile {
-  kind: 'ground' | 'flying';
+  kind: 'ground' | 'flying' | 'boss';
   group: THREE.Group;
   x: number;
   y: number;
@@ -81,6 +81,15 @@ interface RuntimeHostile {
   shootTimer: number;
   phase: number;
   alive: boolean;
+}
+
+interface RuntimePickup {
+  kind: 'health' | 'energy';
+  group: THREE.Group;
+  x: number;
+  y: number;
+  z: number;
+  collected: boolean;
 }
 
 interface Projectile {
@@ -179,6 +188,7 @@ class DeadOrbitGame {
   private bombs: RuntimeBomb[] = [];
   private teammates: RuntimeTeammate[] = [];
   private hostiles: RuntimeHostile[] = [];
+  private pickups: RuntimePickup[] = [];
   private projectiles: Projectile[] = [];
   private rescuedCount = 0;
   private followerGroups: THREE.Group[] = [];
@@ -591,10 +601,27 @@ class DeadOrbitGame {
       () => {},
     );
 
-    // Asteroid field
+    // Giant orbital planets in space backdrop
+    const loadPlanet = (url: string, x: number, y: number, z: number, scale: number) => {
+      this.gltfLoader.load(
+        url,
+        (gltf) => {
+          const p = gltf.scene;
+          p.scale.setScalar(scale);
+          p.position.set(x, y, z);
+          this.spaceGroup.add(p);
+        },
+        undefined,
+        () => {},
+      );
+    };
+    loadPlanet('./models/planet_1.gltf', -42, 18, -115, 9);
+    loadPlanet('./models/planet_2.gltf', 48, -14, -140, 12);
+
+    // Asteroid field (with real Rock_Large_1 GLTF + fallback)
     const astMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, metalness: 0.15 });
-    for (let i = 0; i < 36; i++) {
-      const r = 1.0 + Math.random() * 2.2;
+    for (let i = 0; i < 32; i++) {
+      const r = 1.0 + Math.random() * 2.0;
       const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), astMat);
       mesh.position.set(
         (Math.random() - 0.5) * 32,
@@ -608,6 +635,23 @@ class DeadOrbitGame {
         radius: r * 0.9,
       });
     }
+    this.gltfLoader.load(
+      './models/rock_large.gltf',
+      (gltf) => {
+        for (let i = 0; i < Math.min(14, this.spaceAsteroids.length); i++) {
+          const clone = gltf.scene.clone();
+          clone.scale.setScalar(this.spaceAsteroids[i].radius * 0.75);
+          this.spaceAsteroids[i].mesh.visible = false;
+          const wrap = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), new THREE.MeshBasicMaterial({ visible: false }));
+          wrap.position.copy(this.spaceAsteroids[i].mesh.position);
+          wrap.add(clone);
+          this.spaceGroup.add(wrap);
+          this.spaceAsteroids[i].mesh = wrap;
+        }
+      },
+      undefined,
+      () => {},
+    );
 
     // Alien interceptors
     for (let i = 0; i < this.spaceTargetKills; i++) {
@@ -660,6 +704,7 @@ class DeadOrbitGame {
     this.bombs = [];
     this.teammates = [];
     this.hostiles = [];
+    this.pickups = [];
     this.followerGroups = [];
     this.goalGroup = null;
     this.relayMesh = null;
@@ -756,8 +801,19 @@ class DeadOrbitGame {
       placeGLTF('./models/cargo_depot.glb', -11.5, 0.5, -24, 14, Math.PI * 0.5);
       placeGLTF('./models/cargo_depot.glb', 11.5, 1.5, -48, 12, -Math.PI * 0.5);
       placeGLTF('./models/rover.gltf', -2.6, 2.55, -65.5, 2.8, Math.PI * 0.35);
+      placeGLTF('./models/geodesic_dome.gltf', 14, 0, -14, 10, 0);
+      placeGLTF('./models/solar_panel.gltf', -14, 1, -52, 9, Math.PI * 0.25);
+      placeGLTF('./models/roof_antenna.gltf', 10, 2, -62, 6, 0);
     } else if (index === 1) {
       placeGLTF('./models/mech.gltf', -3.0, 0.55, -31.5, 3.2, Math.PI * 0.3);
+      placeGLTF('./models/rover_2.gltf', 2.8, 1.55, -63.5, 2.8, -Math.PI * 0.4);
+      placeGLTF('./models/base_large.gltf', -16, -1, -30, 14, Math.PI * 0.5);
+      placeGLTF('./models/roof_radar.gltf', 14, 1, -45, 7, -Math.PI * 0.3);
+    } else {
+      placeGLTF('./models/planet_1.gltf', -36, 12, -75, 8, 0);
+      placeGLTF('./models/planet_2.gltf', 38, -10, -90, 10, 0);
+      placeGLTF('./models/solar_panel.gltf', -12, 2, -32, 8, Math.PI * 0.5);
+      placeGLTF('./models/roof_antenna.gltf', 12, 2, -64, 7, 0);
     }
 
     // Platforms
@@ -810,12 +866,93 @@ class DeadOrbitGame {
       });
     }
 
-    // Crates
+    // Crates (using real Pickup_Crate GLTF with box fallback)
     const crateMat = new THREE.MeshStandardMaterial({ map: this.crateTex, color: 0xdbeafe, roughness: 0.68, metalness: 0.28 });
     for (const c of def.crates) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(c.w, c.h, c.d), crateMat);
       m.position.set(c.x, c.y, c.z);
       this.levelGroup.add(m);
+      this.gltfLoader.load(
+        './models/pickup_crate.gltf',
+        (gltf) => {
+          const obj = gltf.scene;
+          const box = new THREE.Box3().setFromObject(obj);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z);
+          if (maxDim > 0.01) obj.scale.setScalar(c.w / maxDim);
+          obj.position.set(c.x, c.y - c.h * 0.45, c.z);
+          m.visible = false;
+          this.levelGroup.add(obj);
+        },
+        undefined,
+        () => {},
+      );
+    }
+
+    // Health & Energy Pickups
+    const spawnPickup = (kind: 'health' | 'energy', x: number, y: number, z: number) => {
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+      this.levelGroup.add(group);
+      this.pickups.push({ kind, group, x, y, z, collected: false });
+      const url = kind === 'health' ? './models/pickup_health.gltf' : './models/pickup_thunder.gltf';
+      this.gltfLoader.load(
+        url,
+        (gltf) => {
+          const obj = gltf.scene;
+          const box = new THREE.Box3().setFromObject(obj);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z);
+          if (maxDim > 0.01) obj.scale.setScalar(1.1 / maxDim);
+          group.add(obj);
+        },
+        undefined,
+        () => {},
+      );
+    };
+
+    if (index === 0) {
+      spawnPickup('health', 0, 1.8, -26);
+      spawnPickup('energy', 0, 2.8, -48);
+    } else if (index === 1) {
+      spawnPickup('health', -2.0, 0.9, -31);
+      spawnPickup('energy', 0, 1.9, -53.5);
+    } else {
+      spawnPickup('health', 0, 1.9, -31);
+      spawnPickup('energy', 0, 2.9, -66);
+      // Alien Boss guarding Escape Pod
+      const bossGroup = new THREE.Group();
+      bossGroup.position.set(0, 2.5, -67);
+      this.levelGroup.add(bossGroup);
+      this.gltfLoader.load(
+        './models/enemy_large.gltf',
+        (gltf) => {
+          const obj = gltf.scene;
+          const box = new THREE.Box3().setFromObject(obj);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z);
+          if (maxDim > 0.01) obj.scale.setScalar(2.6 / maxDim);
+          bossGroup.add(obj);
+        },
+        undefined,
+        () => {},
+      );
+      this.hostiles.push({
+        kind: 'boss',
+        group: bossGroup,
+        x: 0,
+        y: 2.5,
+        z: -67,
+        baseX: 0,
+        hp: 6,
+        stunTimer: 0,
+        shootTimer: 1.2,
+        phase: 0,
+        alive: true,
+      });
     }
 
     // Checkpoints
@@ -1699,6 +1836,26 @@ class DeadOrbitGame {
         this.sound.playRelay();
         this.updateTaskUI();
         this.showRadio('MIRA: "Backup power rerouted! Airlock blast door opening."');
+      }
+    }
+
+    // Health & Energy Pickups
+    for (const pk of this.pickups) {
+      if (pk.collected) continue;
+      pk.group.rotation.y += dt * 2.2;
+      if (Math.hypot(this.playerPos.x - pk.x, this.playerPos.z - pk.z) < 1.5 && Math.abs(this.playerPos.y - pk.y) < 2.0) {
+        pk.collected = true;
+        pk.group.visible = false;
+        this.sound.playCheckpoint();
+        if (pk.kind === 'health') {
+          this.hp = Math.min(100, this.hp + 35);
+          this.hudHp.textContent = `${this.hp}%`;
+          this.showRadio('MIRA: "Medkit applied. Suit integrity restored."');
+        } else {
+          this.empCooldown = 0;
+          this.dashCooldown = 0;
+          this.showRadio('MIRA: "Energy cell absorbed! EMP & Dash Thruster recharged."');
+        }
       }
     }
 
