@@ -130,13 +130,12 @@ class DeadOrbitGame {
   private joyVec = { x: 0, y: 0 };
   private jumpQueued = false;
 
-  // Camera smooth state + 3D mouse orbit
+  // Camera smooth state + free 3D mouse look
   private camYaw = 0;
   private camPitch = 0.42;
   private camDist = 13.5;
-  private isDraggingCam = false;
-  private lastMouseX = 0;
-  private lastMouseY = 0;
+  private lastMouseX: number | null = null;
+  private lastMouseY: number | null = null;
   private camLookTarget = new THREE.Vector3();
 
   // DOM refs
@@ -681,6 +680,11 @@ class DeadOrbitGame {
     this.victoryOverlay.classList.toggle('hidden', next !== 'victory');
     this.deathOverlay.classList.toggle('hidden', next !== 'death');
     this.hud.classList.toggle('hidden', next === 'menu' || next === 'victory');
+    if (next !== 'playing' && document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock();
+    }
+    this.lastMouseX = null;
+    this.lastMouseY = null;
   }
 
   private startGame(): void {
@@ -777,24 +781,30 @@ class DeadOrbitGame {
       this.keys.delete(e.code);
     });
 
-    // 3D Mouse orbit & scroll zoom
+    // Free 3D mouse look (no left-click hold needed) + optional pointer lock on click
     const canvas = this.renderer.domElement;
-    canvas.addEventListener('mousedown', (e) => {
-      this.isDraggingCam = true;
-      this.lastMouseX = e.clientX;
-      this.lastMouseY = e.clientY;
-    });
-    window.addEventListener('mouseup', () => {
-      this.isDraggingCam = false;
+    canvas.addEventListener('click', () => {
+      if (this.state === 'playing' && document.pointerLockElement !== canvas) {
+        canvas.requestPointerLock?.();
+      }
     });
     window.addEventListener('mousemove', (e) => {
-      if (!this.isDraggingCam) return;
-      const dx = e.clientX - this.lastMouseX;
-      const dy = e.clientY - this.lastMouseY;
-      this.lastMouseX = e.clientX;
-      this.lastMouseY = e.clientY;
-      this.camYaw -= dx * 0.0065;
-      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, 0.16, 1.05);
+      if (this.state !== 'playing') return;
+      let dx = 0;
+      let dy = 0;
+      if (document.pointerLockElement === canvas) {
+        dx = e.movementX;
+        dy = e.movementY;
+      } else {
+        if (this.lastMouseX !== null && this.lastMouseY !== null) {
+          dx = e.clientX - this.lastMouseX;
+          dy = e.clientY - this.lastMouseY;
+        }
+        this.lastMouseX = e.clientX;
+        this.lastMouseY = e.clientY;
+      }
+      this.camYaw -= dx * 0.0045;
+      this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0035, 0.16, 1.05);
     });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
