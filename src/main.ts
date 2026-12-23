@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SoundEngine } from './audio';
 import { LEVELS, type LevelDef, type PlatformDef } from './levels';
 import { createCrateTexture, createDeckTexture, createHazardTexture } from './textures';
+import { populateLevelExtraAssets, populateSpaceExtraAssets } from './assetScatter';
 
 type GameState = 'menu' | 'space' | 'playing' | 'paused' | 'death' | 'victory';
 
@@ -651,6 +652,7 @@ class DeadOrbitGame {
     };
     loadPlanet('./models/planet_1.gltf', -42, 18, -115, 9);
     loadPlanet('./models/planet_2.gltf', 48, -14, -140, 12);
+    populateSpaceExtraAssets(this.gltfLoader, this.spaceGroup);
 
     // Asteroid field (with real Rock_Large_1 GLTF + fallback)
     const astMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, metalness: 0.15 });
@@ -849,6 +851,7 @@ class DeadOrbitGame {
       placeGLTF('./models/solar_panel.gltf', -12, 2, -32, 8, Math.PI * 0.5);
       placeGLTF('./models/roof_antenna.gltf', 12, 2, -64, 7, 0);
     }
+    populateLevelExtraAssets(this.gltfLoader, this.levelGroup, index);
 
     // Platforms
     const solidMat = new THREE.MeshStandardMaterial({ map: this.deckTex, color: 0xcbd5e1, metalness: 0.48, roughness: 0.58 });
