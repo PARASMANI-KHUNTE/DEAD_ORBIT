@@ -654,33 +654,46 @@ class DeadOrbitGame {
     loadPlanet('./models/planet_2.gltf', 48, -14, -140, 12);
     populateSpaceExtraAssets(this.gltfLoader, this.spaceGroup);
 
-    // Asteroid field (with real Rock_Large_1 GLTF + fallback)
+    // Asteroid field (with centered GLTF rocks + accurate collision radius)
     const astMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, metalness: 0.15 });
-    for (let i = 0; i < 32; i++) {
-      const r = 1.0 + Math.random() * 2.0;
+    for (let i = 0; i < 36; i++) {
+      const r = 1.4 + Math.random() * 1.8;
       const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), astMat);
       mesh.position.set(
-        (Math.random() - 0.5) * 32,
-        (Math.random() - 0.5) * 18,
-        -25 - Math.random() * 140,
+        (Math.random() - 0.5) * 26,
+        (Math.random() - 0.5) * 14,
+        -25 - Math.random() * 130,
       );
       this.spaceGroup.add(mesh);
       this.spaceAsteroids.push({
         mesh,
         rotSpeed: new THREE.Vector3(Math.random(), Math.random(), Math.random()),
-        radius: r * 0.9,
+        radius: r,
       });
     }
     this.gltfLoader.load(
       './models/rock_large.gltf',
       (gltf) => {
-        for (let i = 0; i < Math.min(14, this.spaceAsteroids.length); i++) {
+        for (let i = 0; i < this.spaceAsteroids.length; i++) {
           const clone = gltf.scene.clone();
-          clone.scale.setScalar(this.spaceAsteroids[i].radius * 0.75);
-          this.spaceAsteroids[i].mesh.visible = false;
-          const wrap = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), new THREE.MeshBasicMaterial({ visible: false }));
+          const box = new THREE.Box3().setFromObject(clone);
+          const center = new THREE.Vector3();
+          const size = new THREE.Vector3();
+          box.getCenter(center);
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z);
+          const targetDiam = this.spaceAsteroids[i].radius * 2.1;
+          const scale = maxDim > 0.01 ? targetDiam / maxDim : 1;
+          clone.position.sub(center).multiplyScalar(scale);
+          clone.scale.setScalar(scale);
+
+          const wrap = new THREE.Mesh(
+            new THREE.BoxGeometry(0.01, 0.01, 0.01),
+            new THREE.MeshBasicMaterial({ visible: false }),
+          );
           wrap.position.copy(this.spaceAsteroids[i].mesh.position);
           wrap.add(clone);
+          this.spaceGroup.remove(this.spaceAsteroids[i].mesh);
           this.spaceGroup.add(wrap);
           this.spaceAsteroids[i].mesh = wrap;
         }
@@ -1621,12 +1634,17 @@ class DeadOrbitGame {
       a.mesh.rotation.x += a.rotSpeed.x * dt;
       a.mesh.rotation.y += a.rotSpeed.y * dt;
       if (a.mesh.position.z > this.shipZ + 12) {
-        a.mesh.position.z -= 160;
-        a.mesh.position.x = (Math.random() - 0.5) * 32;
-        a.mesh.position.y = (Math.random() - 0.5) * 18;
+        a.mesh.position.z -= 150;
+        a.mesh.position.x = (Math.random() - 0.5) * 26;
+        a.mesh.position.y = (Math.random() - 0.5) * 14;
       }
-      if (a.mesh.position.distanceTo(this.shipGroup.position) < a.radius + 1.1) {
+      if (a.mesh.position.distanceTo(this.shipGroup.position) < a.radius + 1.45) {
+        this.sound.playExplosion();
         this.damagePlayer(25);
+        this.showRadio('MIRA: "Hull impact! Watch those asteroids!"');
+        a.mesh.position.z -= 140;
+        a.mesh.position.x = (Math.random() - 0.5) * 26;
+        a.mesh.position.y = (Math.random() - 0.5) * 14;
       }
     }
 
@@ -1659,7 +1677,7 @@ class DeadOrbitGame {
 
       if (p.fromPlayer) {
         for (const e of this.spaceEnemies) {
-          if (e.alive && p.mesh.position.distanceTo(e.group.position) < 2.2) {
+          if (e.alive && p.mesh.position.distanceTo(e.group.position) < 2.4) {
             e.hp -= 1;
             remove = true;
             if (e.hp <= 0) {
@@ -1672,7 +1690,19 @@ class DeadOrbitGame {
             break;
           }
         }
-      } else if (p.mesh.position.distanceTo(this.shipGroup.position) < 1.4) {
+        if (!remove) {
+          for (const a of this.spaceAsteroids) {
+            if (p.mesh.position.distanceTo(a.mesh.position) < a.radius + 0.6) {
+              remove = true;
+              this.sound.playExplosion();
+              a.mesh.position.z -= 140;
+              a.mesh.position.x = (Math.random() - 0.5) * 26;
+              a.mesh.position.y = (Math.random() - 0.5) * 14;
+              break;
+            }
+          }
+        }
+      } else if (p.mesh.position.distanceTo(this.shipGroup.position) < 1.5) {
         this.damagePlayer(20);
         remove = true;
       }
